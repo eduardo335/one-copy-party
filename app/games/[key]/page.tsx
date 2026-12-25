@@ -24,9 +24,10 @@ export async function generateMetadata({ params }: GamePageProps): Promise<Metad
     return { title: '찾을 수 없는 게임', robots: { index: false, follow: false } };
   }
   const priceLabel = game.steam.isFree ? '무료' : formatKrw(game.steam.priceKrw);
+  const fetchedDate = game.steam.fetchedAt ? game.steam.fetchedAt.slice(0, 10) : '최근 수집';
   return {
     title: `${game.displayNameKo} — 1/N 인당 단가·좌석 배정`,
-    description: `${game.displayNameKo}(${game.displayNameEn}) Steam 실시간 ${priceLabel}, 최대 ${game.maxPlayers}인. ${game.inviteNoteKo} (${loaded.bundle.latestWeekStart}주 GenRank 8주 ${game.totalMentions8w}회 언급)`,
+    description: `${game.displayNameKo}(${game.displayNameEn}) Steam ${priceLabel}(${fetchedDate} 수집), 최대 ${game.maxPlayers}인. ${game.inviteNoteKo} (${loaded.bundle.latestWeekStart}주 GenRank 8주 ${game.totalMentions8w}회 언급)`,
     alternates: { canonical: `/games/${game.key}` },
     openGraph: {
       title: `${game.displayNameKo} — 한 명만 사면 돼?`,
@@ -136,6 +137,7 @@ export default async function GameDetailPage({ params }: GamePageProps) {
       <PartyLobbyClient
         games={[game]}
         latestWeekStart={bundle.latestWeekStart}
+        steamFetchedDate={game.steam.fetchedAt ? game.steam.fetchedAt.slice(0, 10) : '최근 수집'}
         editionRev={bundle.editionRev}
         initialGameKey={game.key}
         initialSeats={Math.min(4, game.maxPlayers)}
@@ -155,7 +157,7 @@ export default async function GameDetailPage({ params }: GamePageProps) {
                 <th className="py-2 pr-3 font-semibold">구매 수량</th>
                 <th className="py-2 pr-3 font-semibold">총 결제액</th>
                 <th className="py-2 pr-3 font-semibold">1/N 인당</th>
-                <th className="py-2 font-semibold">절약</th>
+                <th className="py-2 font-semibold">초대 절약</th>
               </tr>
             </thead>
             <tbody>
@@ -174,7 +176,9 @@ export default async function GameDetailPage({ params }: GamePageProps) {
                   <td className="font-mono-num py-2 pr-3 font-semibold">{alloc.copiesToBuy}개</td>
                   <td className="font-mono-num py-2 pr-3">{formatKrw(alloc.smartAdditionalCostKrw)}</td>
                   <td className="font-mono-num py-2 pr-3 font-bold text-[var(--ok-fg)]">
-                    {formatKrw(alloc.perPersonDutchPayKrw)}
+                    {alloc.dutchPaySplit.remainderKrw > 0
+                      ? alloc.dutchPaySplit.summaryKo
+                      : formatKrw(alloc.dutchPaySplit.basePerPersonKrw)}
                   </td>
                   <td className="font-mono-num py-2 font-bold text-[var(--ok-fg)]">
                     {alloc.savedKrw > 0 ? `-${formatKrw(alloc.savedKrw)}` : '-'}

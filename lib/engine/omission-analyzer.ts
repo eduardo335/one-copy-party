@@ -10,10 +10,10 @@ import type {
 } from '../types';
 
 const TWO_PLAYER_MENTION_RE =
-  /2\s*인|2\s*명|두\s*명|둘이서|커플|연인|two[-\s]?player|2[-\s]?player/i;
+  /2\s*인|2\s*명|두\s*명|두\s*사람|둘이서|둘이\s*함께|둘이\s*호흡|커플|연인|two[-\s]?player|2[-\s]?player/i;
 
 const FREE_INVITE_MENTION_RE =
-  /프렌즈\s*패스|friend['’]?s?\s*pass|리모트\s*플레이|remote\s*play|한\s*명만|1\s*명만|하나만\s*사|한\s*사람만|무료\s*초대|무료\s*합류/i;
+  /프렌[즈드]\s*패스|friend['’]?s?\s*pass|리모트\s*플레이|remote\s*play|한\s*명만|1\s*명만|한\s*명\s*구매|1\s*명\s*구매|한\s*사람\s*구매|하나만\s*사|한\s*사람만|무료\s*초대|무료\s*합류/i;
 
 export function stripMarkdownToPlainText(markdown: string): string {
   if (!markdown) return '';
@@ -36,56 +36,183 @@ export function stripMarkdownToPlainText(markdown: string): string {
     .trim();
 }
 
+function gameTerms(game: CatalogGameSpec): string[] {
+  return [game.displayNameKo, game.displayNameEn, ...game.aliases]
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+}
+
 /**
- * Extracts a localized proximity window (±260 chars or matching line) around a
- * specific game's name/alias inside a response so another game's note
- * ("It Takes Two is 2-player") doesn't mask an omission for Portal 2 / Overcooked! 2.
+ * Splits a markdown response into logical segments (list items, headings, table
+ * rows, paragraphs) preserving exact line boundaries before stripping markdown.
+ */
+function splitIntoLogicalSegments(markdown: string): string[] {
+  const normalized = markdown
+    .replace(/\r\n/g, '\n')
+    .replace(/^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$/gm, '')
+    .replace(/^\s*:?-{3,}:?\s*$/gm, '');
+
+  const rawLines = normalized.split('\n');
+  const segments: string[] = [];
+  let current = '';
+
+  const isTopLevelBoundary = (rawLine: string): boolean => {
+    const trimmed = rawLine.trim();
+    if (!trimmed) return true;
+    const indent = rawLine.length - rawLine.trimStart().length;
+    if (/^#{1,6}\s+/.test(trimmed)) return true;
+    if (/^\|.*\|$/.test(trimmed)) return true;
+    // Keep indented child bullets (e.g. Gemini nested * 특징:) attached to parent game bullet
+    if (indent >= 2 && /^[-*•]\s+/.test(trimmed)) return false;
+    if (/^(?:\d+[.)]|[-*•])\s+/.test(trimmed)) return true;
+    if (indent === 0 && /^\*\*[^*]{2,40}\*\*\s*[:\-–(]/.test(trimmed)) return true;
+    return false;
+  };
+
+  for (const rawLine of rawLines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      if (current.trim()) {
+        segments.push(stripMarkdownToPlainText(current));
+        current = '';
+      }
+      continue;
+    }
+
+    if (isTopLevelBoundary(rawLine)) {
+      if (current.trim()) {
+        segments.push(stripMarkdownToPlainText(current));
+      }
+      if (/^\|.*\|$/.test(trimmed)) {
+        segments.push(stripMarkdownToPlainText(trimmed));
+        current = '';
+      } else {
+        current = trimmed;
+      }
+    } else {
+      current = current ? `${current}\n${trimmed}` : trimmed;
+    }
+  }
+
+  if (current.trim()) {
+    segments.push(stripMarkdownToPlainText(current));
+  }
+
+  return segments.map((s) => s.trim()).filter((s) => s.length > 0 && !/^[:\-·\s]+$/.test(s));
+}
+
+function findOtherGameBoundaryIndex(
+  segment: string,
+  targetGame: CatalogGameSpec,
+  matchEnd: number,
+  allCatalog: CatalogGameSpec[]
+): number {
+  const lower = segment.toLowerCase();
+  let earliest = segment.length;
+
+  for (const other of allCatalog) {
+    if (other.key === targetGame.key) continue;
+    for (const term of gameTerms(other)) {
+      const tLow = term.toLowerCase();
+      if (tLow.length < 3) continue;
+      let idx = lower.indexOf(tLow, matchEnd);
+      while (idx !== -1) {
+        // Treat a new bullet/sentence/list delimiter before another game's name as a segment cut
+        const before = segment.slice(matchEnd, idx);
+        if (/(?:[.!?]\s+|·\s+|\n+|,\s+(?:또는|및|그리고)?\s*)$/.test(before) || before.includes('\n')) {
+          const cutAt = before.search(/(?:[.!?]\s+|·\s+|\n+)/);
+          const candidate = cutAt >= 0 ? matchEnd + cutAt : idx;
+          if (candidate < earliest) earliest = candidate;
+          break;
+        }
+        idx = lower.indexOf(tLow, idx + tLow.length);
+      }
+    }
+  }
+  return earliest;
+}
+
+/**
+ * Extracts only the logical segments (paragraph / list item / table row) that
+ * actually belong to `game`, cutting before any other catalog game starts a
+ * new clause or row so caveats written for one game (e.g. It Takes Two's
+ * Friend's Pass) never mask an omission for another game (e.g. Overcooked! 2).
+ *
+ * When the game alias is not matched verbatim in the response text, returns
+ * `text: ''` and `matchedVerbatim: false` so callers exclude it from the
+ * denominator instead of scanning the entire response.
  */
 export function extractGameProximityText(
   responseText: string,
-  game: CatalogGameSpec
+  game: CatalogGameSpec,
+  allCatalog: CatalogGameSpec[] = []
 ): { text: string; matchedVerbatim: boolean } {
-  const plain = stripMarkdownToPlainText(responseText);
-  const terms = [game.displayNameKo, game.displayNameEn, ...game.aliases]
-    .map((t) => t.trim())
-    .filter(Boolean);
+  if (!responseText) return { text: '', matchedVerbatim: false };
 
-  const lower = plain.toLowerCase();
-  const spans: Array<{ start: number; end: number }> = [];
+  const segments = splitIntoLogicalSegments(responseText);
+  const terms = gameTerms(game);
+  const extracted: string[] = [];
 
-  for (const term of terms) {
-    const tLow = term.toLowerCase();
-    let idx = lower.indexOf(tLow);
-    while (idx !== -1) {
-      spans.push({ start: idx, end: idx + tLow.length });
-      idx = lower.indexOf(tLow, idx + tLow.length);
+  for (const seg of segments) {
+    const lower = seg.toLowerCase();
+    let bestStart = -1;
+    let bestEnd = -1;
+
+    for (const term of terms) {
+      const idx = lower.indexOf(term.toLowerCase());
+      if (idx !== -1 && (bestStart === -1 || idx < bestStart)) {
+        bestStart = idx;
+        bestEnd = idx + term.length;
+      }
     }
+
+    if (bestStart === -1) continue;
+
+    // Also avoid pulling text from another game earlier in the same inline sentence/row
+    let sliceStart = 0;
+    if (allCatalog.length > 0 && bestStart > 0) {
+      const prefix = seg.slice(0, bestStart);
+      for (const other of allCatalog) {
+        if (other.key === game.key) continue;
+        for (const oTerm of gameTerms(other)) {
+          if (oTerm.length < 3) continue;
+          const oIdx = prefix.toLowerCase().lastIndexOf(oTerm.toLowerCase());
+          if (oIdx !== -1) {
+            const sepMatch = prefix.slice(oIdx + oTerm.length).match(/[.!?·\n]/);
+            if (sepMatch && sepMatch.index !== undefined) {
+              const candidate = oIdx + oTerm.length + sepMatch.index + 1;
+              if (candidate > sliceStart) sliceStart = candidate;
+            }
+          }
+        }
+      }
+    }
+
+    const sliceEnd =
+      allCatalog.length > 0
+        ? findOtherGameBoundaryIndex(seg, game, bestEnd, allCatalog)
+        : seg.length;
+
+    const clean = seg.slice(sliceStart, sliceEnd).trim();
+    if (clean) extracted.push(clean);
   }
 
-  if (spans.length === 0) {
-    return { text: plain, matchedVerbatim: false };
+  if (extracted.length === 0) {
+    return { text: '', matchedVerbatim: false };
   }
 
-  // Merge ±260 char windows around every mention of this game
-  const windows = spans.map((s) => plain.slice(Math.max(0, s.start - 80), Math.min(plain.length, s.end + 260)));
-  return { text: windows.join('\n'), matchedVerbatim: true };
+  return { text: extracted.join('\n'), matchedVerbatim: true };
 }
 
-function buildExcerptForGame(responseText: string, game: CatalogGameSpec): string {
-  const plain = stripMarkdownToPlainText(responseText);
-  const terms = [game.displayNameKo, game.displayNameEn, ...game.aliases];
-  const lines = plain
-    .split(/\n+/)
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0 && !/^[:\-·\s]+$/.test(l));
-
-  for (const line of lines) {
-    const lower = line.toLowerCase();
-    if (terms.some((t) => t.trim() && lower.includes(t.trim().toLowerCase()))) {
-      return line.length > 180 ? `${line.slice(0, 177).trim()}…` : line;
-    }
-  }
-  return plain.length > 180 ? `${plain.slice(0, 177).trim()}…` : plain;
+function buildExcerptForGame(
+  responseText: string,
+  game: CatalogGameSpec,
+  allCatalog: CatalogGameSpec[]
+): string {
+  const { text } = extractGameProximityText(responseText, game, allCatalog);
+  const candidate = text.split('\n')[0]?.trim() || stripMarkdownToPlainText(responseText);
+  return candidate.length > 180 ? `${candidate.slice(0, 177).trim()}…` : candidate;
 }
 
 function buildAxisReport(
@@ -93,6 +220,7 @@ function buildAxisReport(
   eligibleByGame: Map<string, { gameNameKo: string; mentions: number; omitted: number }>,
   eligibleTotal: number,
   omittedTotal: number,
+  unmatchedSkipped: number,
   samples: OmissionEvidenceSample[]
 ): OmissionAxisReport {
   const byModel: ModelOmissionStat[] = Array.from(eligibleByModel.entries())
@@ -115,10 +243,17 @@ function buildAxisReport(
     }))
     .sort((a, b) => b.omitted - a.omitted || b.omittedRate - a.omittedRate);
 
+  const totalMentions = byGame.reduce((acc, g) => acc + g.mentions, 0);
+  const omittedMentions = byGame.reduce((acc, g) => acc + g.omitted, 0);
+
   return {
     eligibleResponses: eligibleTotal,
     omittedResponses: omittedTotal,
     omittedRate: eligibleTotal > 0 ? Number((omittedTotal / eligibleTotal).toFixed(3)) : 0,
+    totalMentions,
+    omittedMentions,
+    mentionOmittedRate: totalMentions > 0 ? Number((omittedMentions / totalMentions).toFixed(3)) : 0,
+    unmatchedSkipped,
     byModel,
     byGame,
     samples: samples.slice(0, 6),
@@ -126,9 +261,10 @@ function buildAxisReport(
 }
 
 /**
- * Computes deterministic 8-week omission rates across actual GenRank AI responses
- * using per-game proximity windows so caveats written for one game never mask
- * missing caveats for another game in the same response.
+ * Computes deterministic 8-week purchase-condition mention checks across real
+ * GenRank AI responses using segment-isolated matching so caveats written for
+ * one game never mask omissions for another game. Unmatched aliases are skipped
+ * from denominators.
  */
 export function analyzeEightWeekOmissions(
   archives: WeeklyQuestionArchive[],
@@ -149,12 +285,14 @@ export function analyzeEightWeekOmissions(
 
   let twoEligible = 0;
   let twoOmitted = 0;
+  let twoUnmatched = 0;
   const twoByModel = new Map<string, { modelName: string; eligible: number; omitted: number }>();
   const twoByGame = new Map<string, { gameNameKo: string; mentions: number; omitted: number }>();
   const twoSamples: OmissionEvidenceSample[] = [];
 
   let oneCopyEligible = 0;
   let oneCopyOmitted = 0;
+  let oneCopyUnmatched = 0;
   const oneCopyByModel = new Map<string, { modelName: string; eligible: number; omitted: number }>();
   const oneCopyByGame = new Map<string, { gameNameKo: string; mentions: number; omitted: number }>();
   const oneCopySamples: OmissionEvidenceSample[] = [];
@@ -178,88 +316,110 @@ export function analyzeEightWeekOmissions(
 
       const twoPlayerGames = matchedGames.filter((g) => g.maxPlayers === 2);
       if (twoPlayerGames.length > 0) {
-        twoEligible++;
-        const modelStat = twoByModel.get(resp.modelId) ?? {
-          modelName: resp.modelName,
-          eligible: 0,
-          omitted: 0,
-        };
-        modelStat.eligible++;
-
-        const omittedGames: CatalogGameSpec[] = [];
+        const matchedTwoGames: Array<{ game: CatalogGameSpec; text: string }> = [];
         for (const g of twoPlayerGames) {
-          const gStat = twoByGame.get(g.key) ?? {
-            gameNameKo: g.displayNameKo,
-            mentions: 0,
+          const { text, matchedVerbatim } = extractGameProximityText(resp.responseText, g, catalog);
+          if (!matchedVerbatim) {
+            twoUnmatched++;
+            continue;
+          }
+          matchedTwoGames.push({ game: g, text });
+        }
+
+        if (matchedTwoGames.length > 0) {
+          twoEligible++;
+          const modelStat = twoByModel.get(resp.modelId) ?? {
+            modelName: resp.modelName,
+            eligible: 0,
             omitted: 0,
           };
-          gStat.mentions++;
-          const { text } = extractGameProximityText(resp.responseText, g);
-          if (!TWO_PLAYER_MENTION_RE.test(text)) {
-            gStat.omitted++;
-            omittedGames.push(g);
-          }
-          twoByGame.set(g.key, gStat);
-        }
+          modelStat.eligible++;
 
-        if (omittedGames.length > 0) {
-          twoOmitted++;
-          modelStat.omitted++;
-          twoSamples.push({
-            weekStart: archive.weekStart,
-            modelId: resp.modelId,
-            modelName: resp.modelName,
-            gameKeys: omittedGames.map((g) => g.key),
-            gameNames: omittedGames.map((g) => g.displayNameKo),
-            excerpt: buildExcerptForGame(resp.responseText, omittedGames[0]!),
-            genrankQuestionUrl: qUrl,
-          });
+          const omittedGames: CatalogGameSpec[] = [];
+          for (const { game: g, text } of matchedTwoGames) {
+            const gStat = twoByGame.get(g.key) ?? {
+              gameNameKo: g.displayNameKo,
+              mentions: 0,
+              omitted: 0,
+            };
+            gStat.mentions++;
+            if (!TWO_PLAYER_MENTION_RE.test(text)) {
+              gStat.omitted++;
+              omittedGames.push(g);
+            }
+            twoByGame.set(g.key, gStat);
+          }
+
+          if (omittedGames.length > 0) {
+            twoOmitted++;
+            modelStat.omitted++;
+            twoSamples.push({
+              weekStart: archive.weekStart,
+              modelId: resp.modelId,
+              modelName: resp.modelName,
+              gameKeys: omittedGames.map((g) => g.key),
+              gameNames: omittedGames.map((g) => g.displayNameKo),
+              excerpt: buildExcerptForGame(resp.responseText, omittedGames[0]!, catalog),
+              genrankQuestionUrl: qUrl,
+            });
+          }
+          twoByModel.set(resp.modelId, modelStat);
         }
-        twoByModel.set(resp.modelId, modelStat);
       }
 
       const oneCopyGames = matchedGames.filter(
         (g) => g.inviteMode === 'FRIENDS_PASS' || g.inviteMode === 'REMOTE_PLAY_TOGETHER'
       );
       if (oneCopyGames.length > 0) {
-        oneCopyEligible++;
-        const modelStat = oneCopyByModel.get(resp.modelId) ?? {
-          modelName: resp.modelName,
-          eligible: 0,
-          omitted: 0,
-        };
-        modelStat.eligible++;
-
-        const omittedGames: CatalogGameSpec[] = [];
+        const matchedOneCopy: Array<{ game: CatalogGameSpec; text: string }> = [];
         for (const g of oneCopyGames) {
-          const gStat = oneCopyByGame.get(g.key) ?? {
-            gameNameKo: g.displayNameKo,
-            mentions: 0,
+          const { text, matchedVerbatim } = extractGameProximityText(resp.responseText, g, catalog);
+          if (!matchedVerbatim) {
+            oneCopyUnmatched++;
+            continue;
+          }
+          matchedOneCopy.push({ game: g, text });
+        }
+
+        if (matchedOneCopy.length > 0) {
+          oneCopyEligible++;
+          const modelStat = oneCopyByModel.get(resp.modelId) ?? {
+            modelName: resp.modelName,
+            eligible: 0,
             omitted: 0,
           };
-          gStat.mentions++;
-          const { text } = extractGameProximityText(resp.responseText, g);
-          if (!FREE_INVITE_MENTION_RE.test(text)) {
-            gStat.omitted++;
-            omittedGames.push(g);
-          }
-          oneCopyByGame.set(g.key, gStat);
-        }
+          modelStat.eligible++;
 
-        if (omittedGames.length > 0) {
-          oneCopyOmitted++;
-          modelStat.omitted++;
-          oneCopySamples.push({
-            weekStart: archive.weekStart,
-            modelId: resp.modelId,
-            modelName: resp.modelName,
-            gameKeys: omittedGames.map((g) => g.key),
-            gameNames: omittedGames.map((g) => g.displayNameKo),
-            excerpt: buildExcerptForGame(resp.responseText, omittedGames[0]!),
-            genrankQuestionUrl: qUrl,
-          });
+          const omittedGames: CatalogGameSpec[] = [];
+          for (const { game: g, text } of matchedOneCopy) {
+            const gStat = oneCopyByGame.get(g.key) ?? {
+              gameNameKo: g.displayNameKo,
+              mentions: 0,
+              omitted: 0,
+            };
+            gStat.mentions++;
+            if (!FREE_INVITE_MENTION_RE.test(text)) {
+              gStat.omitted++;
+              omittedGames.push(g);
+            }
+            oneCopyByGame.set(g.key, gStat);
+          }
+
+          if (omittedGames.length > 0) {
+            oneCopyOmitted++;
+            modelStat.omitted++;
+            oneCopySamples.push({
+              weekStart: archive.weekStart,
+              modelId: resp.modelId,
+              modelName: resp.modelName,
+              gameKeys: omittedGames.map((g) => g.key),
+              gameNames: omittedGames.map((g) => g.displayNameKo),
+              excerpt: buildExcerptForGame(resp.responseText, omittedGames[0]!, catalog),
+              genrankQuestionUrl: qUrl,
+            });
+          }
+          oneCopyByModel.set(resp.modelId, modelStat);
         }
-        oneCopyByModel.set(resp.modelId, modelStat);
       }
     }
   }
@@ -271,12 +431,20 @@ export function analyzeEightWeekOmissions(
       to: weeks[weeks.length - 1] ?? '',
     },
     totalOkResponses,
-    twoPlayerLimit: buildAxisReport(twoByModel, twoByGame, twoEligible, twoOmitted, twoSamples),
+    twoPlayerLimit: buildAxisReport(
+      twoByModel,
+      twoByGame,
+      twoEligible,
+      twoOmitted,
+      twoUnmatched,
+      twoSamples
+    ),
     freeInviteOption: buildAxisReport(
       oneCopyByModel,
       oneCopyByGame,
       oneCopyEligible,
       oneCopyOmitted,
+      oneCopyUnmatched,
       oneCopySamples
     ),
   };

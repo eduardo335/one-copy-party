@@ -77,8 +77,59 @@ describe('allocatePartySeats', () => {
     expect(res.perPersonIfEachBuysKrw).toBe(6500);
     expect(res.perPersonDutchPayKrw).toBe(1625);
     expect(res.dutchPaySavingsPercent).toBe(75);
-    expect(res.discordInviteText).toContain('1인당 ₩1,625');
+    expect(res.dutchPaySplit.perSeatKrw).toEqual([1625, 1625, 1625, 1625]);
+    expect(res.discordInviteText).toContain('4명 각 ₩1,625');
     expect(res.seatAssignments[0]?.role).toBe('HOST_TO_BUY');
+  });
+
+  it('preserves exact KRW total when dividing 6,500 among 3 players (2,166 + 2,167 + 2,167)', () => {
+    const res = allocatePartySeats(makeGame(), makeSeats([false, false, false]));
+    expect(res.smartAdditionalCostKrw).toBe(6500);
+    expect(res.dutchPaySplit.basePerPersonKrw).toBe(2166);
+    expect(res.dutchPaySplit.remainderKrw).toBe(2);
+    expect(res.dutchPaySplit.perSeatKrw).toEqual([2166, 2167, 2167]);
+    const sum = res.dutchPaySplit.perSeatKrw.reduce((a, b) => a + b, 0);
+    expect(sum).toBe(6500);
+    expect(res.discordInviteText).toContain('호스트 포함 1명 각 ₩2,166 + 2명 각 ₩2,167');
+  });
+
+  it('Stardew Valley supports 4P Remote Play (1 copy) and 5P PC online (5 copies, canEveryonePlay true)', () => {
+    const stardew = makeGame({
+      key: 'stardew-valley',
+      displayNameKo: '스타듀 밸리',
+      maxPlayers: 8,
+      maxRemotePlayPlayers: 4,
+      inviteMode: 'REMOTE_PLAY_TOGETHER',
+      steam: { ...makeGame().steam, priceKrw: 9600 },
+    });
+    const res4 = allocatePartySeats(stardew, makeSeats([false, false, false, false]));
+    expect(res4.canEveryonePlay).toBe(true);
+    expect(res4.copiesToBuy).toBe(1);
+    expect(res4.effectiveModeUsed).toBe('REMOTE_PLAY_TOGETHER');
+
+    const res5 = allocatePartySeats(stardew, makeSeats([false, false, false, false, false]));
+    expect(res5.canEveryonePlay).toBe(true);
+    expect(res5.overflowCount).toBe(0);
+    expect(res5.effectiveModeUsed).toBe('EACH_MUST_OWN');
+    expect(res5.copiesToBuy).toBe(5);
+    expect(res5.savedKrw).toBe(0);
+    expect(res5.dutchPaySavingsPercent).toBe(0);
+  });
+
+  it('Lethal Company 4P with 1 owner reports 0% invite savings (no false 25% discount)', () => {
+    const lethal = makeGame({
+      key: 'lethal-company',
+      displayNameKo: '리썰 컴퍼니',
+      maxPlayers: 4,
+      inviteMode: 'EACH_MUST_OWN',
+      steam: { ...makeGame().steam, priceKrw: 11000 },
+    });
+    const res = allocatePartySeats(lethal, makeSeats([true, false, false, false]));
+    expect(res.copiesToBuy).toBe(3);
+    expect(res.naiveAdditionalCostKrw).toBe(33000);
+    expect(res.smartAdditionalCostKrw).toBe(33000);
+    expect(res.savedKrw).toBe(0);
+    expect(res.dutchPaySavingsPercent).toBe(0);
   });
 
   it('FRIENDS_PASS (2-player only) blocks overflow seats on a 4-player party', () => {

@@ -113,4 +113,86 @@ describe('omission-analyzer', () => {
     expect(report.freeInviteOption.omittedResponses).toBe(1);
     expect(report.freeInviteOption.samples[0]?.gameKeys).toEqual(['portal-2']);
   });
+
+  it('isolates adjacent table/inline game segments and skips unmatched aliases from denominator', () => {
+    const overcooked: CatalogGameSpec = {
+      ...sampleCatalog[0]!,
+      key: 'overcooked-2',
+      genrankEntityIds: ['e-oc2'],
+      displayNameKo: '오버쿡드! 2',
+      displayNameEn: 'Overcooked! 2',
+      aliases: ['Overcooked! 2', '오버쿡드 2'],
+      maxPlayers: 4,
+      inviteMode: 'REMOTE_PLAY_TOGETHER',
+    };
+    const missingGame: CatalogGameSpec = {
+      ...sampleCatalog[0]!,
+      key: 'split-fiction',
+      genrankEntityIds: ['e-sf'],
+      displayNameKo: '스플릿 픽션',
+      displayNameEn: 'Split Fiction',
+      aliases: ['Split Fiction'],
+      maxPlayers: 2,
+      inviteMode: 'FRIENDS_PASS',
+    };
+
+    const archives: WeeklyQuestionArchive[] = [
+      {
+        weekStart: '2026-12-20',
+        responses: [
+          {
+            weekStart: '2026-12-20',
+            modelId: 'model-naver',
+            modelName: '네이버 AI 브리핑',
+            status: 'ok',
+            responseText: [
+              '| 게임 | 특징 |',
+              '| :--- | :--- |',
+              "| 잇 테이크 투 | Friend's Pass 무료 초대 지원 |",
+              '| 오버쿡드 2 | 최대 4인 요리 협동 |',
+            ].join('\n'),
+            entityIds: ['e-itt', 'e-oc2', 'e-sf'],
+            citations: [],
+          },
+        ],
+      },
+    ];
+
+    const report = analyzeEightWeekOmissions(archives, [sampleCatalog[0]!, overcooked, missingGame]);
+    // Split Fiction alias never appears in text -> skipped from denominator
+    expect(report.freeInviteOption.unmatchedSkipped).toBe(1);
+    expect(report.freeInviteOption.totalMentions).toBe(2);
+    // Overcooked 2 must NOT inherit It Takes Two's Friend's Pass note
+    const oc = report.freeInviteOption.byGame.find((g) => g.gameKey === 'overcooked-2');
+    const itt = report.freeInviteOption.byGame.find((g) => g.gameKey === 'it-takes-two');
+    expect(itt?.omitted).toBe(0);
+    expect(oc?.omitted).toBe(1);
+  });
+
+  it('keeps indented child bullets attached to parent game and recognizes Korean phrasing variants', () => {
+    const archives: WeeklyQuestionArchive[] = [
+      {
+        weekStart: '2026-12-20',
+        responses: [
+          {
+            weekStart: '2026-12-20',
+            modelId: 'model-gemini',
+            modelName: 'Gemini',
+            status: 'ok',
+            responseText: [
+              '*   **잇 테이크 투 (It Takes Two)**',
+              '    *   **장르:** 협동 어드벤처',
+              "    *   **특징:** 두 사람을 기준으로 만든 2인 협동이며, '프렌드 패스'로 친구 무료 초대 가능",
+            ].join('\n'),
+            entityIds: ['e-itt'],
+            citations: [],
+          },
+        ],
+      },
+    ];
+
+    const report = analyzeEightWeekOmissions(archives, sampleCatalog);
+    expect(report.freeInviteOption.omittedResponses).toBe(0);
+    expect(report.twoPlayerLimit.omittedResponses).toBe(0);
+  });
 });

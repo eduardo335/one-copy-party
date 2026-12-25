@@ -271,12 +271,25 @@ export function allocatePartySeats(
   const savedKrw = Math.max(0, naiveAdditionalCostKrw - smartAdditionalCostKrw);
   const totalIfEachBuysKrw = activeCount * priceKrw;
   const perPersonIfEachBuysKrw = priceKrw;
-  const perPersonDutchPayKrw =
-    activeCount > 0 ? Math.ceil(smartAdditionalCostKrw / activeCount) : 0;
+
+  // Exact integer split preserving sum(perSeatKrw) === smartAdditionalCostKrw
+  const basePerPersonKrw = activeCount > 0 ? Math.floor(smartAdditionalCostKrw / activeCount) : 0;
+  const remainderKrw = activeCount > 0 ? smartAdditionalCostKrw % activeCount : 0;
+  const perSeatKrw: number[] = Array.from({ length: activeCount }, (_, idx) =>
+    idx < activeCount - remainderKrw ? basePerPersonKrw : basePerPersonKrw + 1
+  );
+  const splitSummaryKo =
+    activeCount <= 0
+      ? '참여 인원 없음'
+      : smartAdditionalCostKrw <= 0
+      ? `${activeCount}명 전원 ₩0`
+      : remainderKrw === 0
+      ? `${activeCount}명 각 ${formatKrw(basePerPersonKrw)}`
+      : `호스트 포함 ${activeCount - remainderKrw}명 각 ${formatKrw(basePerPersonKrw)} + ${remainderKrw}명 각 ${formatKrw(basePerPersonKrw + 1)} (합계 ${formatKrw(smartAdditionalCostKrw)})`;
+
+  const perPersonDutchPayKrw = basePerPersonKrw;
   const dutchPaySavingsPercent =
-    priceKrw > 0
-      ? Math.max(0, Math.round(((priceKrw - perPersonDutchPayKrw) / priceKrw) * 100))
-      : 0;
+    naiveAdditionalCostKrw > 0 ? Math.max(0, Math.round((savedKrw / naiveAdditionalCostKrw) * 100)) : 0;
   const canEveryonePlay = overflowCount === 0;
   const lowSpecWarning = lowSpecRequired && game.lowSpecTier === 'HIGH' && !game.isLowSpecRecommended;
 
@@ -299,14 +312,14 @@ export function allocatePartySeats(
       savedKrw > 0 ? '추가 구매 0개 · 1명 보유로 전원 탑승' : '추가 구매 0개 · 바로 출발';
     verdictSummaryKo =
       savedKrw > 0
-        ? `전원 개별 구매 대비 ${formatKrw(savedKrw)} 절약! 호스트 초대만으로 바로 시작합니다.`
+        ? `미보유자 개별 구매(${formatKrw(naiveAdditionalCostKrw)}) 대비 ${formatKrw(savedKrw)} 절약! 호스트 초대만으로 바로 시작합니다.`
         : `참여자 모두 이미 보유 중이라 추가 결제 없이 바로 시작할 수 있습니다.`;
   } else {
     verdictBadgeKo = `추가 구매 ${copiesToBuy}개 (${formatKrw(smartAdditionalCostKrw)})`;
     verdictSummaryKo =
       savedKrw > 0
-        ? `각자 구매(${formatKrw(naiveAdditionalCostKrw)}) 대신 ${copiesToBuy}개만 구매하면 ${formatKrw(savedKrw)} 절약됩니다.`
-        : `${seats.length}명이 함께 하려면 추가 구매 ${copiesToBuy}개(${formatKrw(smartAdditionalCostKrw)})가 필요합니다.`;
+        ? `미보유자 각자 구매(${formatKrw(naiveAdditionalCostKrw)}) 대신 ${copiesToBuy}개만 구매하면 ${formatKrw(savedKrw)} 절약됩니다.`
+        : `초대 방식으로 줄일 수 있는 금액은 ₩0이며, 추가 구매 ${copiesToBuy}개(${formatKrw(smartAdditionalCostKrw)})가 필요합니다.`;
   }
 
   const lines: string[] = [
@@ -315,19 +328,13 @@ export function allocatePartySeats(
   ];
   if (savedKrw > 0) {
     lines.push(
-      `• 절약: 전원 구매 ${formatKrw(naiveAdditionalCostKrw)} → 최적 구매 ${formatKrw(
+      `• 초대 절약: 미보유자 각자 구매 ${formatKrw(naiveAdditionalCostKrw)} → ${formatKrw(
         smartAdditionalCostKrw
-      )} (${formatKrw(savedKrw)} 절약)`
+      )} (${formatKrw(savedKrw)} 절약, -${dutchPaySavingsPercent}%)`
     );
-    if (copiesToBuy > 0 && activeCount > 0) {
-      lines.push(
-        `• 1/N 더치페이: 호스트 ${copiesToBuy}명 결제(${formatKrw(
-          smartAdditionalCostKrw
-        )}) → ${activeCount}명 정산 시 1인당 ${formatKrw(
-          perPersonDutchPayKrw
-        )} (각자 구매 ${formatKrw(perPersonIfEachBuysKrw)} 대비 -${dutchPaySavingsPercent}%)`
-      );
-    }
+  }
+  if (copiesToBuy > 0 && activeCount > 0) {
+    lines.push(`• 1/N 정산: ${splitSummaryKo}`);
   }
   lines.push('• 좌석 배정:');
   for (const a of seatAssignments) {
@@ -362,6 +369,12 @@ export function allocatePartySeats(
     perPersonIfEachBuysKrw,
     perPersonDutchPayKrw,
     dutchPaySavingsPercent,
+    dutchPaySplit: {
+      basePerPersonKrw,
+      remainderKrw,
+      perSeatKrw,
+      summaryKo: splitSummaryKo,
+    },
     lowSpecWarning,
     controllerCaveatKo,
     verdictBadgeKo,

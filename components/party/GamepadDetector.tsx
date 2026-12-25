@@ -14,7 +14,6 @@ export function GamepadDetector({
 }: GamepadDetectorProps) {
   const [detectedNames, setDetectedNames] = useState<string[]>([]);
   const [supported, setSupported] = useState(true);
-  const [manualPads, setManualPads] = useState<number | null>(null);
 
   useEffect(() => {
     if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
@@ -40,53 +39,44 @@ export function GamepadDetector({
     };
   }, []);
 
-  const activePads = manualPads !== null ? manualPads : detectedNames.length;
-  const needed = Math.max(0, guestSlotsNeeded);
-  const ready = !requiresControllerForGuests || activePads >= needed;
+  const localCount = detectedNames.length;
+  const friendsCount = Math.max(0, guestSlotsNeeded);
 
   return (
-    <div className="mt-2 rounded border border-[var(--line-soft)] bg-[var(--bg-muted)] p-2.5 text-[11px]">
+    <div className="space-y-1.5 rounded border border-[var(--line-soft)] bg-[var(--bg-muted)] p-2.5 text-[11px]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 font-bold text-[var(--ink)]">
           <GamepadIcon className="h-3.5 w-3.5" />
-          실시간 컨트롤러 감지 (Gamepad API)
+          내 기기 컨트롤러 확인 (Gamepad API)
         </span>
-        <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${ready ? 'badge-ok' : 'badge-warn'}`}>
-          {ready
-            ? `게스트 패드 OK (${activePads}/${needed})`
-            : `패드 ${Math.max(0, needed - activePads)}대 추가 권장`}
+        <span
+          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+            !supported
+              ? 'badge-neutral'
+              : localCount > 0
+              ? 'badge-ok'
+              : 'badge-neutral'
+          }`}
+        >
+          {!supported ? '브라우저 미지원' : `내 기기 패드 ${localCount}대 감지`}
         </span>
       </div>
 
-      <p className="mt-1 text-[var(--ink-muted)]">
+      <p className="text-[var(--ink-muted)] leading-relaxed">
         {!supported
-          ? '이 브라우저는 Gamepad API를 지원하지 않습니다. 아래 버튼으로 게스트 패드 수를 확인하세요.'
-          : detectedNames.length > 0
-          ? `감지됨: ${detectedNames.join(', ')}`
-          : '연결된 패드 0대 감지 (USB/블루투스 패드를 연결하고 아무 버튼을 누르면 자동 인식됩니다)'}
+          ? '이 브라우저는 컨트롤러 자동 감지를 지원하지 않습니다.'
+          : localCount > 0
+          ? `감지된 장치: ${detectedNames.join(', ')}`
+          : '현재 브라우저에 연결된 패드가 없습니다. USB/블루투스 패드 연결 후 아무 버튼을 누르면 자동 감지됩니다.'}
       </p>
 
-      <div className="mt-2 flex flex-wrap items-center gap-1">
-        <span className="mr-1 font-semibold text-[var(--ink-muted)]">게스트 패드 시뮬레이션:</span>
-        {[0, 1, 2, 3].map((n) => {
-          const isSelected = manualPads === n;
-          return (
-            <button
-              key={n}
-              type="button"
-              onClick={() => setManualPads(isSelected ? null : n)}
-              aria-pressed={isSelected}
-              className={`rounded border px-2 py-0.5 font-mono-num text-[10px] font-bold transition ${
-                isSelected
-                  ? 'border-[var(--ink)] bg-[var(--ink)] text-[var(--bg-table)]'
-                  : 'border-[var(--line-soft)] bg-[var(--surface-ticket)] text-[var(--ink)] hover:border-[var(--ink)]'
-              }`}
-            >
-              {n}대
-            </button>
-          );
-        })}
-      </div>
+      {friendsCount > 0 && (
+        <p className="border-t border-dashed border-[var(--line-soft)] pt-1.5 text-[var(--ink-muted)]">
+          {requiresControllerForGuests
+            ? `원격 친구 ${friendsCount}명의 패드 준비 상태는 여기서 알 수 없습니다. 위 [실시간 탑승 티켓 발급] 링크를 보내 각자 기기에서 확인하세요.`
+            : `이 게임은 친구 ${friendsCount}명이 키보드·마우스로도 합류할 수 있습니다.`}
+        </p>
+      )}
     </div>
   );
 }

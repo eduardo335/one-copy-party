@@ -15,19 +15,19 @@ const siteUrl = getSiteUrl();
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: '한 명만 사면 돼? — 1/N 협동게임 공구 티켓',
+    default: '한 명만 사면 돼? — AI가 추천한 게임에 친구 넷을 앉혀봤다',
     template: '%s | 한 명만 사면 돼?',
   },
   description:
-    '금요일 밤 친구 수만 누르면 GenRank.com 추천 협동게임의 1명 구매 · 1/N 더치페이 티켓 단가, 실시간 Steam 원화 절약 금액, 컨트롤러(Gamepad API) 준비 상태, 디스코드 정산 소집장을 즉시 발급합니다.',
+    '이번 주 GenRank.com AI 6곳의 첫 등장 협동게임에 친구 인원을 직접 앉혀보고, 같은 AI 답변 안의 1명 구매 대안과 실시간 탑승·1/N 정산 티켓을 즉시 발급합니다.',
   openGraph: {
     type: 'website',
     locale: 'ko_KR',
     siteName: '한 명만 사면 돼?',
-    title: '한 명만 사면 돼? — 1/N 협동게임 공구 티켓',
+    title: '한 명만 사면 돼? — AI가 추천한 게임에 친구 넷을 앉혀봤다',
     description:
-      'GenRank.com 8주 응답 × Steam 실시간 KRW 가격 × Gamepad API 감지로 1인당 공구 단가와 무료 초대 좌석을 배정합니다.',
-    images: [{ url: '/api/og', width: 1200, height: 630, alt: '한 명만 사면 돼? 1/N 협동게임 공구 티켓' }],
+      'GenRank.com AI 응답 원문 순서 × Steam Store 공개 가격 × 친구 실시간 탑승 티켓으로 아무도 빠지지 않고 놀 수 있는 게임을 찾습니다.',
+    images: [{ url: '/api/og', width: 1200, height: 630, alt: '한 명만 사면 돼? AI 좌석 재배정 티켓' }],
   },
   twitter: {
     card: 'summary_large_image',
@@ -77,10 +77,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               aria-label="주요 메뉴"
             >
               <Link href="/" className="text-[var(--ink)] hover:underline underline-offset-4">
-                1/N 공구 티켓
+                AI 좌석 재배정 · 티켓
               </Link>
               <Link href="/analysis" className="hover:text-[var(--ink)] hover:underline underline-offset-4">
-                8주 과지출 리포트
+                8주 인원·조건 분석
               </Link>
               <a
                 href={primaryQUrl}
@@ -105,10 +105,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 
           <footer className="mt-8 border-t border-[var(--line-soft)] pt-4 pb-6 text-xs leading-relaxed text-[var(--ink-muted)]">
             <p className="font-bold text-[var(--ink)]">
-              출처: GenRank.com (Source: GenRank.com) · Steam Store API (KRW 실시간 가격)
+              출처: GenRank.com (Source: GenRank.com) · Steam Store API 공개 가격 (주간 수집 기준)
             </p>
             <p className="mt-1">
-              본 서비스의 1/N 더치페이 단가·좌석 배정·8주 과지출 추산치는 GenRank.com 측정 응답과 Steam Store 공개 가격·태그를 결합해 규칙 기반으로 계산한 참고 결과이며, 게임의 품질 보증이나 실시간 프로모션 변동을 보장하지 않습니다.
+              본 서비스의 좌석 배정·1/N 정산 금액·8주 조건 분석은 GenRank.com 측정 응답 원문과 Steam Store 공개 가격·지원 태그(수집일 표기)를 결합해 규칙 기반으로 계산한 참고 결과이며, 게임의 품질 보증이나 실시간 프로모션 변동을 보장하지 않습니다.
             </p>
             <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 font-medium text-[var(--ink)]">
               <a href={categoryUrl} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">

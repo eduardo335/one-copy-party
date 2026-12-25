@@ -83,6 +83,10 @@ export interface OmissionAxisReport {
   eligibleResponses: number;
   omittedResponses: number;
   omittedRate: number;
+  totalMentions: number;
+  omittedMentions: number;
+  mentionOmittedRate: number;
+  unmatchedSkipped: number;
   byModel: ModelOmissionStat[];
   byGame: GameOmissionStat[];
   samples: OmissionEvidenceSample[];
@@ -200,6 +204,12 @@ export interface SeatAllocationResult {
   perPersonIfEachBuysKrw: number;
   perPersonDutchPayKrw: number;
   dutchPaySavingsPercent: number;
+  dutchPaySplit: {
+    basePerPersonKrw: number;
+    remainderKrw: number;
+    perSeatKrw: number[];
+    summaryKo: string;
+  };
   lowSpecWarning: boolean;
   controllerCaveatKo: string | null;
   verdictBadgeKo: string;
@@ -241,6 +251,75 @@ export interface OverpaymentReport8w {
   cumulativeOverpayKrw: number;
   byGame: GameOverpaymentRow[];
   cheapestOneCopyDeals: OneCopyDeal[];
+}
+
+export interface PartySizeCoverageRow {
+  partySize: number;
+  oneCopyGameCount: number;
+  freeGameCount: number;
+  oneCopyMentions8w: number;
+  totalMentions8w: number;
+  sharePercent: number;
+}
+
+export interface AiFirstMentionTicket {
+  modelId: string;
+  modelName: string;
+  weekStart: string;
+  firstGameKey: string;
+  firstGameNameKo: string;
+  firstGameMaxPlayers: number;
+  firstGameInviteMode: InviteMode;
+  firstGameFits: boolean;
+  firstGameOverflow: number;
+  firstGameCopiesToBuy: number;
+  firstGamePriceKrw: number;
+  firstGameExcerpt: string;
+  alternativeGameKey: string | null;
+  alternativeGameNameKo: string | null;
+  alternativeInviteMode: InviteMode | null;
+  alternativeCopiesToBuy: number | null;
+  alternativePriceKrw: number | null;
+  alternativeExcerpt: string | null;
+  alternativeCandidates: Array<{ key: string; nameKo: string }>;
+  paidFallbackGameNameKo: string | null;
+  genrankQuestionUrl: string;
+  firstGameGenrankUrl: string;
+  alternativeGenrankUrl: string | null;
+}
+
+export interface AiSeatingStageResult {
+  weekStart: string;
+  partySize: number;
+  totalModels: number;
+  firstMentionFitCount: number;
+  reassignedOneCopyCount: number;
+  recommendedGameKey: string;
+  tickets: AiFirstMentionTicket[];
+}
+
+export type LivePadStatus = 'unknown' | 'detected' | 'manual_yes' | 'manual_no';
+
+export interface LiveRoomSeat {
+  seatIndex: number;
+  nickname: string;
+  joined: boolean;
+  ownsGame: boolean;
+  padStatus: LivePadStatus;
+  detectedPadCount: number;
+  updatedAt: string;
+}
+
+export interface LivePartyRoom {
+  code: string;
+  editionRev: string;
+  gameKey: string;
+  partySize: number;
+  lowSpecRequired: boolean;
+  createdAt: string;
+  expiresAt: string;
+  updatedAt: string;
+  seats: LiveRoomSeat[];
 }
 
 export interface GenRankRun {

@@ -8,3 +8,5 @@ tmp-probe/
 coverage/
 next-env.d.ts
 *.tsbuildinfo
+
+.env*

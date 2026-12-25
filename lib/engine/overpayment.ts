@@ -1,15 +1,19 @@
+import { allocatePartySeats } from './seat-allocator';
 import type {
   EnrichedGameRecord,
   GameOverpaymentRow,
   OmissionReport8w,
   OneCopyDeal,
   OverpaymentReport8w,
+  PartySeatInput,
+  PartySizeCoverageRow,
 } from '../types';
 
 /**
- * Combines real 8-week GenRank omission counts with live Steam Store KRW prices
- * to quantify the KRW overpayment risk if a party buys separate copies blindly
- * instead of using Friend's Pass / Remote Play Together.
+ * Computes hypothetical per-party price differences between buying separate
+ * copies vs using Friend's Pass / Remote Play Together for games where free
+ * invite wording was not detected. Intended strictly as contextual reference
+ * on /analysis (never presented as real consumer loss).
  */
 export function computeOverpaymentReport(
   games: EnrichedGameRecord[],
@@ -52,8 +56,8 @@ export function computeOverpaymentReport(
 
   byGame.sort(
     (a, b) =>
-      b.cumulativeOverpayKrw - a.cumulativeOverpayKrw ||
-      b.overpayPerPartyKrw - a.overpayPerPartyKrw
+      b.overpayPerPartyKrw - a.overpayPerPartyKrw ||
+      b.omittedMentions - a.omittedMentions
   );
 
   const averageOverpayPerOmissionKrw =
@@ -93,4 +97,83 @@ export function computeOverpaymentReport(
     byGame,
     cheapestOneCopyDeals,
   };
+}
+
+/**
+ * Returns paid one-copy (or 1+1) deals that genuinely allow EVERY member of
+ * `partySize` to play together on a single purchase.
+ */
+export function filterDealsForPartySize(
+  games: EnrichedGameRecord[],
+  partySize: number
+): OneCopyDeal[] {
+  const unownedSeats: PartySeatInput[] = Array.from({ length: partySize }, (_, i) => ({
+    id: `seat-${i + 1}`,
+    name: i === 0 ? '나' : `친구 ${i + 1}`,
+    ownsGame: false,
+    source: 'preset',
+  }));
+
+  return games
+    .filter((g) => !g.steam.isFree && g.steam.priceKrw > 0)
+    .map((g) => ({ game: g, alloc: allocatePartySeats(g, unownedSeats) }))
+    .filter(({ alloc }) => alloc.canEveryonePlay && alloc.copiesToBuy === 1)
+    .map(({ game, alloc }) => ({
+      gameKey: game.key,
+      gameNameKo: game.displayNameKo,
+      inviteMode: game.inviteMode,
+      priceKrw: game.steam.priceKrw,
+      discountPercent: game.steam.discountPercent,
+      targetPlayers: partySize,
+      perPersonKrw: alloc.perPersonDutchPayKrw,
+      genrankUrl: game.genrankUrl,
+    }))
+    .sort((a, b) => a.perPersonKrw - b.perPersonKrw || b.discountPercent - a.discountPercent);
+}
+
+/**
+ * Measures how many games and 8-week AI mentions allow an entire party of size
+ * 2..6 to play on a single paid purchase (including 1+1 gift copy bundles),
+ * assuming everyone starts unowned and guest hardware requirements are met.
+ */
+export function computePartySizeCoverage8w(
+  games: EnrichedGameRecord[]
+): PartySizeCoverageRow[] {
+  const totalMentions8w = games.reduce((sum, g) => sum + g.totalMentions8w, 0);
+
+  return [2, 3, 4, 5, 6].map((partySize) => {
+    const seats: PartySeatInput[] = Array.from({ length: partySize }, (_, i) => ({
+      id: `cov-${i + 1}`,
+      name: i === 0 ? '나' : `친구 ${i + 1}`,
+      ownsGame: false,
+      source: 'preset',
+    }));
+
+    let oneCopyGameCount = 0;
+    let freeGameCount = 0;
+    let oneCopyMentions8w = 0;
+
+    for (const g of games) {
+      const alloc = allocatePartySeats(g, seats);
+      if (!alloc.canEveryonePlay) continue;
+      if (g.inviteMode === 'FREE_TO_PLAY') {
+        freeGameCount++;
+      } else if (alloc.copiesToBuy === 1) {
+        oneCopyGameCount++;
+        oneCopyMentions8w += g.totalMentions8w;
+      }
+    }
+
+    return {
+      partySize,
+      oneCopyGameCount,
+      freeGameCount,
+      oneCopyMentions8w,
+      totalMentions8w,
+      sharePercent:
+        totalMentions8w > 0
+          ? Number(((oneCopyMentions8w / totalMentions8w) * 100).toFixed(1))
+          : 0,
+    };
+  });
 }

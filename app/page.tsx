@@ -1,9 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ExternalIcon } from '@/components/icons/PartyIcons';
 import { PartyLobbyClient } from '@/components/party/PartyLobbyClient';
-import { computeOverpaymentReport } from '@/lib/engine/overpayment';
-import { formatKrw } from '@/lib/engine/seat-allocator';
+import { computePartySizeCoverage8w } from '@/lib/engine/overpayment';
 import { loadEditionBundle } from '@/lib/storage/blob-loader';
 
 export const dynamic = 'force-dynamic';
@@ -16,9 +14,15 @@ function firstParam(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
+function extractFetchedDate(iso: string | undefined): string {
+  if (!iso) return '최근 수집';
+  return iso.slice(0, 10);
+}
+
 export async function generateMetadata({ searchParams }: HomePageProps): Promise<Metadata> {
   const sp = await searchParams;
-  const loaded = await loadEditionBundle(firstParam(sp.edition) ?? null);
+  const editionParam = firstParam(sp.edition) ?? null;
+  const loaded = await loadEditionBundle(editionParam);
   if (!loaded.ok) {
     return {
       title: '데이터를 불러올 수 없습니다',
@@ -26,10 +30,31 @@ export async function generateMetadata({ searchParams }: HomePageProps): Promise
     };
   }
   const { bundle } = loaded;
-  const overpay = computeOverpaymentReport(bundle.games, bundle.omissionReport);
+  const gameParam = firstParam(sp.game);
+  const seatsParam = firstParam(sp.seats);
+  const ownersParam = firstParam(sp.owners);
+
+  if (gameParam && bundle.games.some((g) => g.key === gameParam)) {
+    const ogParams = new URLSearchParams();
+    ogParams.set('game', gameParam);
+    if (seatsParam && /^[2-6]$/.test(seatsParam)) ogParams.set('seats', seatsParam);
+    if (ownersParam && /^[01]{1,6}$/.test(ownersParam)) ogParams.set('owners', ownersParam);
+    if (editionParam) ogParams.set('edition', editionParam);
+    const g = bundle.games.find((x) => x.key === gameParam)!;
+    return {
+      title: `${g.displayNameKo} (${seatsParam ?? 4}인) — 한 명만 사면 돼?`,
+      description: `${bundle.latestWeekStart}주 GenRank AI 추천 × Steam 공개 가격 기준 ${seatsParam ?? 4}인 좌석 배정 및 1/N 정산 티켓`,
+      alternates: { canonical: '/' },
+      robots: { index: false, follow: true },
+      openGraph: {
+        images: [{ url: `/api/og?${ogParams.toString()}`, width: 1200, height: 630 }],
+      },
+    };
+  }
+
   return {
-    title: '한 명만 사면 돼? — 1/N 협동게임 공구 티켓',
-    description: `${bundle.latestWeekStart}주 GenRank.com 실제 AI 추천 23종과 Steam 실시간 원화 가격 결합. 무료 초대 누락 추천대로 전원 구매 시 파티당 평균 ${formatKrw(overpay.averageOverpayPerOmissionKrw)} 과지출 위험을 1/N 공구 티켓으로 막아줍니다.`,
+    title: '한 명만 사면 돼? — AI가 추천한 게임에 친구 넷을 앉혀봤다',
+    description: `${bundle.latestWeekStart}주 GenRank.com AI 6곳의 첫 등장 협동게임에 친구 인원을 앉혀보고, 같은 답변 안의 1명 구매 대안과 실시간 탑승·1/N 정산 티켓을 발급합니다.`,
     alternates: { canonical: '/' },
     openGraph: {
       images: [{ url: '/api/og', width: 1200, height: 630 }],
@@ -60,110 +85,87 @@ export default async function HomePage({ searchParams }: HomePageProps) {
   }
 
   const { bundle } = loaded;
-  const rep = bundle.omissionReport;
-  const overpay = computeOverpaymentReport(bundle.games, rep);
-  const freePct = Math.round(rep.freeInviteOption.omittedRate * 100);
-  const twoPct = Math.round(rep.twoPlayerLimit.omittedRate * 100);
+  const coverage = computePartySizeCoverage8w(bundle.games);
+  const twoCov = coverage.find((r) => r.partySize === 2);
+  const fourCov = coverage.find((r) => r.partySize === 4);
+  const fiveCov = coverage.find((r) => r.partySize === 5);
+  const steamFetchedDate = extractFetchedDate(bundle.games[0]?.steam.fetchedAt);
 
-  const initialGameKey = firstParam(sp.game) ?? 'overcooked-2';
-  const rawSeats = Number(firstParam(sp.seats));
-  const initialSeats = Number.isInteger(rawSeats) && rawSeats >= 2 && rawSeats <= 6 ? rawSeats : 4;
+  const gameParam = firstParam(sp.game);
+  const seatsParam = firstParam(sp.seats);
   const rawOwners = firstParam(sp.owners);
+  const hasShareParams = Boolean(gameParam || seatsParam || rawOwners);
+
+  const initialGameKey = gameParam ?? 'overcooked-2';
+  const rawSeats = Number(seatsParam);
+  const initialSeats = Number.isInteger(rawSeats) && rawSeats >= 2 && rawSeats <= 6 ? rawSeats : 4;
   const initialOwnersMask = rawOwners && /^[01]{1,6}$/.test(rawOwners) ? rawOwners : undefined;
   const initialLowSpec = firstParam(sp.lowspec) === '1';
 
   return (
     <div className="space-y-5">
-      <section className="space-y-1">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono-num text-[10px] text-[var(--ink-muted)] sm:text-[11px]">
-          <span className="rounded border border-[var(--line-soft)] bg-[var(--surface-ticket)] px-1.5 py-0.5 font-bold text-[var(--ink)]">
-            {bundle.latestWeekStart}주
-          </span>
-          <a
-            href={bundle.genrankCategoryUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-0.5 font-semibold text-[var(--ink)] underline underline-offset-2"
-          >
-            {bundle.categoryNameKo}
-            <ExternalIcon className="h-2.5 w-2.5" />
-          </a>
-          <span>· Steam KRW · 1/N 정산</span>
-        </div>
-        <h1 className="text-sm font-bold leading-snug text-[var(--ink)] sm:text-base">
-          1명만 사서 전원 탑승하는 1/N 공구 티켓과 절약 금액을 즉시 발급합니다.
-        </h1>
-      </section>
-
       <PartyLobbyClient
         games={bundle.games}
-        cheapestDeals={overpay.cheapestOneCopyDeals.slice(0, 6)}
+        latestWeekResponses={bundle.latestWeekResponses}
+        primaryQuestionSlug={bundle.primaryQuestionSlug}
         latestWeekStart={bundle.latestWeekStart}
+        steamFetchedDate={steamFetchedDate}
         editionRev={bundle.editionRev}
         initialGameKey={initialGameKey}
         initialSeats={initialSeats}
         initialOwnersMask={initialOwnersMask}
         initialLowSpec={initialLowSpec}
+        initialHasShareParams={hasShareParams}
       />
 
-      {/* SSR-visible 8-Week KRW Overpayment Discovery Strip */}
-      <section className="ticket-frame p-4 sm:p-5" aria-label="8주 AI 과지출 실측 요약">
+      {/* SSR-visible 8-Week Party-Size Coverage Discovery */}
+      <section className="ticket-frame p-4 sm:p-5" aria-label="인원별 1카피 가능 비율 요약">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
             <h2 className="font-display text-xl text-[var(--ink)]">
-              AI 추천 그대로 각자 결제했다면 얼마나 손해일까?
+              인원이 한 명씩 늘 때마다 1명 구매로 놀 수 있는 게임이 급감합니다
             </h2>
             <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-              {rep.weekRange.from} ~ {rep.weekRange.to} 실제 응답 {rep.totalOkResponses}건(
-              <a
-                href={bundle.primaryQuestionUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-semibold text-[var(--ink)] underline underline-offset-2"
-              >
-                GenRank 질문 원페이지 ↗
-              </a>
-              ) × Steam 실시간 원화 가격 환산
+              {bundle.omissionReport.weekRange.from} ~ {bundle.omissionReport.weekRange.to} GenRank 8주 언급 합계(
+              <span className="font-mono-num">{twoCov?.totalMentions8w ?? 0}회</span>, 23종 매핑 기준 · 전원 미보유 · 1+1 선물 포함)
             </p>
           </div>
           <Link
             href="/analysis"
             className="rounded border-[1.5px] border-[var(--ink)] bg-[var(--surface-ticket)] px-3 py-1.5 text-xs font-bold text-[var(--ink)] hover:bg-[var(--bg-muted)]"
           >
-            게임별 과지출 표 →
+            8주 상세 분석 →
           </Link>
         </div>
 
         <div className="mt-3.5 grid gap-2.5 sm:grid-cols-3">
-          <div className="badge-warn rounded-lg p-3.5">
-            <p className="text-[11px] font-bold">누락 1건당 평균 과지출</p>
+          <div className="badge-ok rounded-lg p-3.5">
+            <p className="text-[11px] font-bold">2명일 때 (1회 구매 가능)</p>
             <p className="font-mono-num mt-1 text-2xl font-bold text-[var(--ink)]">
-              {formatKrw(overpay.averageOverpayPerOmissionKrw)}
+              {twoCov?.sharePercent ?? 0}%
             </p>
-            <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
-              무료 초대 누락 {freePct}% ({rep.freeInviteOption.omittedResponses}/{rep.freeInviteOption.eligibleResponses}건)
+            <p className="font-mono-num mt-1 text-[11px] text-[var(--ink-muted)]">
+              {twoCov?.oneCopyGameCount ?? 0}종 · {twoCov?.oneCopyMentions8w ?? 0}/{twoCov?.totalMentions8w ?? 0}회 언급
+            </p>
+          </div>
+
+          <div className="badge-warn rounded-lg p-3.5">
+            <p className="text-[11px] font-bold">4명일 때 (1회 구매 가능)</p>
+            <p className="font-mono-num mt-1 text-2xl font-bold text-[var(--ink)]">
+              {fourCov?.sharePercent ?? 0}%
+            </p>
+            <p className="font-mono-num mt-1 text-[11px] text-[var(--ink-muted)]">
+              {fourCov?.oneCopyGameCount ?? 0}종 · {fourCov?.oneCopyMentions8w ?? 0}/{fourCov?.totalMentions8w ?? 0}회 언급
             </p>
           </div>
 
           <div className="badge-stop rounded-lg p-3.5">
-            <p className="text-[11px] font-bold">8주 누적 과지출 위험액</p>
+            <p className="text-[11px] font-bold">5명 이상일 때 (1회 구매 가능)</p>
             <p className="font-mono-num mt-1 text-2xl font-bold text-[var(--ink)]">
-              {formatKrw(overpay.cumulativeOverpayKrw)}
+              {fiveCov?.sharePercent ?? 0}%
             </p>
-            <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
-              누락 추천 1건당 1팀이 전원 개별 구매 시 가정
-            </p>
-          </div>
-
-          <div className="badge-ok rounded-lg p-3.5">
-            <p className="text-[11px] font-bold">1/N 공구 최저 단가</p>
-            <p className="font-mono-num mt-1 text-2xl font-bold text-[var(--ink)]">
-              {overpay.cheapestOneCopyDeals[0]
-                ? `${formatKrw(overpay.cheapestOneCopyDeals[0].perPersonKrw)}/인`
-                : '-'}
-            </p>
-            <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
-              {overpay.cheapestOneCopyDeals[0]?.gameNameKo} · 2인 제한 누락 {twoPct}%
+            <p className="font-mono-num mt-1 text-[11px] text-[var(--ink-muted)]">
+              {fiveCov?.oneCopyGameCount ?? 0}종 · 무료 게임 {fiveCov?.freeGameCount ?? 0}종만 즉시 합류
             </p>
           </div>
         </div>
@@ -185,14 +187,9 @@ export default async function HomePage({ searchParams }: HomePageProps) {
               </Link>
             );
           })}
-          <a
-            href={bundle.lowSpecQuestionUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="ml-auto font-semibold text-[var(--ink)] underline underline-offset-2"
-          >
-            저사양 질문 원페이지 ↗
-          </a>
+          <span className="ml-auto font-mono-num">
+            Steam 가격 수집일: {steamFetchedDate}
+          </span>
         </div>
       </section>
     </div>

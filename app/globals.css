@@ -142,6 +142,30 @@ body {
   scrollbar-width: none;
 }
 
+@keyframes seatFlipIn {
+  from {
+    opacity: 0.35;
+    transform: translateY(4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.seat-flip-card {
+  animation: seatFlipIn 0.24s ease-out;
+}
+
+.tear-cta-btn {
+  border: 2px dashed var(--ink);
+  transition: transform 0.14s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.tear-cta-btn:active {
+  transform: translateY(1px) scale(0.99);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { computeOverpaymentReport } from '@/lib/engine/overpayment';
+import {
+  computeOverpaymentReport,
+  computePartySizeCoverage8w,
+  filterDealsForPartySize,
+} from '@/lib/engine/overpayment';
 import type { EnrichedGameRecord, OmissionReport8w } from '@/lib/types';
 
 function makeEnriched(
@@ -64,11 +68,26 @@ describe('computeOverpaymentReport', () => {
       weeksCount: 8,
       weekRange: { from: '2026-11-01', to: '2026-12-20' },
       totalOkResponses: 58,
-      twoPlayerLimit: { eligibleResponses: 52, omittedResponses: 9, omittedRate: 0.173, byModel: [], byGame: [], samples: [] },
+      twoPlayerLimit: {
+        eligibleResponses: 52,
+        omittedResponses: 9,
+        omittedRate: 0.173,
+        totalMentions: 0,
+        omittedMentions: 0,
+        mentionOmittedRate: 0,
+        unmatchedSkipped: 0,
+        byModel: [],
+        byGame: [],
+        samples: [],
+      },
       freeInviteOption: {
         eligibleResponses: 56,
         omittedResponses: 46,
         omittedRate: 0.821,
+        totalMentions: 83,
+        omittedMentions: 30,
+        mentionOmittedRate: 0.361,
+        unmatchedSkipped: 0,
         byModel: [],
         byGame: [
           { gameKey: 'overcooked-2', gameNameKo: '오버쿡드! 2', mentions: 34, omitted: 20, omittedRate: 0.588 },
@@ -90,5 +109,26 @@ describe('computeOverpaymentReport', () => {
     expect(rep.cheapestOneCopyDeals[0]?.perPersonKrw).toBe(1625);
     expect(rep.cheapestOneCopyDeals[1]?.gameKey).toBe('dst');
     expect(rep.cheapestOneCopyDeals[1]?.perPersonKrw).toBe(2555);
+  });
+
+  it('filters one-copy deals strictly for the selected party size and computes coverage drop', () => {
+    const games = [
+      makeEnriched('portal-2', '포털 2', 2200, 'REMOTE_PLAY_TOGETHER', 2, 2),
+      makeEnriched('overcooked-2', '오버쿡드! 2', 6500, 'REMOTE_PLAY_TOGETHER', 4, 4),
+    ];
+
+    const deals4 = filterDealsForPartySize(games, 4);
+    expect(deals4.map((d) => d.gameKey)).toEqual(['overcooked-2']);
+
+    const cov = computePartySizeCoverage8w(games);
+    const row2 = cov.find((r) => r.partySize === 2);
+    const row4 = cov.find((r) => r.partySize === 4);
+    const row5 = cov.find((r) => r.partySize === 5);
+    expect(row2?.oneCopyGameCount).toBe(2);
+    expect(row2?.sharePercent).toBe(100);
+    expect(row4?.oneCopyGameCount).toBe(1);
+    expect(row4?.sharePercent).toBe(50);
+    expect(row5?.oneCopyGameCount).toBe(0);
+    expect(row5?.sharePercent).toBe(0);
   });
 });
