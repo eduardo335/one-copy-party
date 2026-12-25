@@ -5,6 +5,7 @@
   --font-body: 'Noto Sans KR';
   --font-mono: 'JetBrains Mono';
   --bg-table: #f4f1ea;
+  --bg-muted: #faf9f6;
   --surface-ticket: #ffffff;
   --ink: #18181b;
   --ink-muted: #52525b;
@@ -18,6 +19,28 @@
   --stop-fg: #9f1239;
   --stop-bg: #fff1f2;
   --stop-line: #e11d48;
+  --accent-invert-bg: #18181b;
+  --accent-invert-fg: #f4f1ea;
+}
+
+[data-theme='night'] {
+  --bg-table: #101217;
+  --bg-muted: #171b22;
+  --surface-ticket: #1e232c;
+  --ink: #f4f1ea;
+  --ink-muted: #a1a1aa;
+  --line-soft: #323946;
+  --ok-fg: #6ee7b7;
+  --ok-bg: #064e3b;
+  --ok-line: #10b981;
+  --warn-fg: #fcd34d;
+  --warn-bg: #451a03;
+  --warn-line: #f59e0b;
+  --stop-fg: #fda4af;
+  --stop-bg: #4c0519;
+  --stop-line: #fb7185;
+  --accent-invert-bg: #f4f1ea;
+  --accent-invert-fg: #101217;
 }
 
 * {
@@ -29,6 +52,7 @@ body {
   background-color: var(--bg-table);
   color: var(--ink);
   font-family: var(--font-body), -apple-system, BlinkMacSystemFont, sans-serif;
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
 body {
@@ -51,11 +75,38 @@ body {
 .ticket-frame {
   background-color: var(--surface-ticket);
   border: 1.5px solid var(--ink);
-  border-radius: 8px;
+  border-radius: 10px;
 }
 
 .ticket-divider {
-  border-top: 1.5px dashed #a1a1aa;
+  border-top: 1.5px dashed var(--line-soft);
+}
+
+/* Physical perforated tear-off ticket divider with semicircular side notches */
+.ticket-tear-divider {
+  position: relative;
+  border-top: 2px dashed var(--line-soft);
+}
+
+.ticket-tear-divider::before,
+.ticket-tear-divider::after {
+  content: '';
+  position: absolute;
+  top: -9px;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background-color: var(--bg-table);
+  border: 1.5px solid var(--ink);
+  z-index: 2;
+}
+
+.ticket-tear-divider::before {
+  left: -9px;
+}
+
+.ticket-tear-divider::after {
+  right: -9px;
 }
 
 .badge-ok {
@@ -77,9 +128,18 @@ body {
 }
 
 .badge-neutral {
-  color: #3f3f46;
-  background-color: #f4f4f5;
-  border: 1px solid #a1a1aa;
+  color: var(--ink-muted);
+  background-color: var(--bg-muted);
+  border: 1px solid var(--line-soft);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

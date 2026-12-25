@@ -269,6 +269,14 @@ export function allocatePartySeats(
   const seatAssignments = [...activeAssignments, ...overflowAssignments];
   const smartAdditionalCostKrw = copiesToBuy * priceKrw;
   const savedKrw = Math.max(0, naiveAdditionalCostKrw - smartAdditionalCostKrw);
+  const totalIfEachBuysKrw = activeCount * priceKrw;
+  const perPersonIfEachBuysKrw = priceKrw;
+  const perPersonDutchPayKrw =
+    activeCount > 0 ? Math.ceil(smartAdditionalCostKrw / activeCount) : 0;
+  const dutchPaySavingsPercent =
+    priceKrw > 0
+      ? Math.max(0, Math.round(((priceKrw - perPersonDutchPayKrw) / priceKrw) * 100))
+      : 0;
   const canEveryonePlay = overflowCount === 0;
   const lowSpecWarning = lowSpecRequired && game.lowSpecTier === 'HIGH' && !game.isLowSpecRecommended;
 
@@ -311,6 +319,15 @@ export function allocatePartySeats(
         smartAdditionalCostKrw
       )} (${formatKrw(savedKrw)} 절약)`
     );
+    if (copiesToBuy > 0 && activeCount > 0) {
+      lines.push(
+        `• 1/N 더치페이: 호스트 ${copiesToBuy}명 결제(${formatKrw(
+          smartAdditionalCostKrw
+        )}) → ${activeCount}명 정산 시 1인당 ${formatKrw(
+          perPersonDutchPayKrw
+        )} (각자 구매 ${formatKrw(perPersonIfEachBuysKrw)} 대비 -${dutchPaySavingsPercent}%)`
+      );
+    }
   }
   lines.push('• 좌석 배정:');
   for (const a of seatAssignments) {
@@ -341,6 +358,10 @@ export function allocatePartySeats(
     naiveAdditionalCostKrw,
     smartAdditionalCostKrw,
     savedKrw,
+    totalIfEachBuysKrw,
+    perPersonIfEachBuysKrw,
+    perPersonDutchPayKrw,
+    dutchPaySavingsPercent,
     lowSpecWarning,
     controllerCaveatKo,
     verdictBadgeKo,

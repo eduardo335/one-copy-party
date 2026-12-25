@@ -2,6 +2,8 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ExternalIcon } from '@/components/icons/PartyIcons';
 import { PartyLobbyClient } from '@/components/party/PartyLobbyClient';
+import { computeOverpaymentReport } from '@/lib/engine/overpayment';
+import { formatKrw } from '@/lib/engine/seat-allocator';
 import { loadEditionBundle } from '@/lib/storage/blob-loader';
 
 export const dynamic = 'force-dynamic';
@@ -24,10 +26,10 @@ export async function generateMetadata({ searchParams }: HomePageProps): Promise
     };
   }
   const { bundle } = loaded;
-  const freePct = Math.round(bundle.omissionReport.freeInviteOption.omittedRate * 100);
+  const overpay = computeOverpaymentReport(bundle.games, bundle.omissionReport);
   return {
-    title: '한 명만 사면 돼? — 오늘 밤 협동게임 소집기',
-    description: `${bundle.latestWeekStart}주 GenRank.com 실제 AI 추천 협동게임 23종과 Steam 실시간 원화 가격을 결합해 1명 구매로 전원 탑승하는 좌석과 절약 금액을 배정합니다. (8주간 무료 초대 안내 누락률 ${freePct}%)`,
+    title: '한 명만 사면 돼? — 1/N 협동게임 공구 티켓',
+    description: `${bundle.latestWeekStart}주 GenRank.com 실제 AI 추천 23종과 Steam 실시간 원화 가격 결합. 무료 초대 누락 추천대로 전원 구매 시 파티당 평균 ${formatKrw(overpay.averageOverpayPerOmissionKrw)} 과지출 위험을 1/N 공구 티켓으로 막아줍니다.`,
     alternates: { canonical: '/' },
     openGraph: {
       images: [{ url: '/api/og', width: 1200, height: 630 }],
@@ -43,12 +45,12 @@ export default async function HomePage({ searchParams }: HomePageProps) {
   if (!loaded.ok) {
     return (
       <section className="ticket-frame space-y-2 p-5 text-sm">
-        <h1 className="font-bold text-[#9F1239]">측정 데이터를 불러오지 못했습니다</h1>
-        <p className="text-xs leading-relaxed text-[#52525B]">{loaded.message}</p>
+        <h1 className="font-bold text-[var(--stop-fg)]">측정 데이터를 불러오지 못했습니다</h1>
+        <p className="text-xs leading-relaxed text-[var(--ink-muted)]">{loaded.message}</p>
         <div className="pt-2">
           <Link
             href="/"
-            className="inline-flex rounded border-[1.5px] border-[#18181B] bg-[#18181B] px-3 py-2 text-xs font-bold text-white"
+            className="inline-flex rounded border-[1.5px] border-[var(--ink)] bg-[var(--accent-invert-bg)] px-3 py-2 text-xs font-bold text-[var(--accent-invert-fg)]"
           >
             최신 에디션으로 다시 시도
           </Link>
@@ -59,6 +61,7 @@ export default async function HomePage({ searchParams }: HomePageProps) {
 
   const { bundle } = loaded;
   const rep = bundle.omissionReport;
+  const overpay = computeOverpaymentReport(bundle.games, rep);
   const freePct = Math.round(rep.freeInviteOption.omittedRate * 100);
   const twoPct = Math.round(rep.twoPlayerLimit.omittedRate * 100);
 
@@ -70,30 +73,31 @@ export default async function HomePage({ searchParams }: HomePageProps) {
   const initialLowSpec = firstParam(sp.lowspec) === '1';
 
   return (
-    <div className="space-y-6">
-      <section className="space-y-1.5">
-        <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-num text-[#52525B]">
-          <span className="rounded border border-[#18181B]/25 bg-white px-2 py-0.5 font-bold text-[#18181B]">
-            측정 주 {bundle.latestWeekStart}
+    <div className="space-y-5">
+      <section className="space-y-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono-num text-[10px] text-[var(--ink-muted)] sm:text-[11px]">
+          <span className="rounded border border-[var(--line-soft)] bg-[var(--surface-ticket)] px-1.5 py-0.5 font-bold text-[var(--ink)]">
+            {bundle.latestWeekStart}주
           </span>
           <a
             href={bundle.genrankCategoryUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-0.5 font-semibold text-[#18181B] underline underline-offset-2"
+            className="inline-flex items-center gap-0.5 font-semibold text-[var(--ink)] underline underline-offset-2"
           >
             {bundle.categoryNameKo}
-            <ExternalIcon className="h-3 w-3" />
+            <ExternalIcon className="h-2.5 w-2.5" />
           </a>
-          <span>· Steam KRW 실시간 가격 연동</span>
+          <span>· Steam KRW · 1/N 정산</span>
         </div>
-        <h1 className="text-base font-bold leading-snug text-[#18181B] sm:text-lg">
-          금요일 밤 친구 수만 누르면, 1명만 사서 전원 탑승하는 협동게임 좌석과 절약 금액을 배정합니다.
+        <h1 className="text-sm font-bold leading-snug text-[var(--ink)] sm:text-base">
+          1명만 사서 전원 탑승하는 1/N 공구 티켓과 절약 금액을 즉시 발급합니다.
         </h1>
       </section>
 
       <PartyLobbyClient
         games={bundle.games}
+        cheapestDeals={overpay.cheapestOneCopyDeals.slice(0, 6)}
         latestWeekStart={bundle.latestWeekStart}
         editionRev={bundle.editionRev}
         initialGameKey={initialGameKey}
@@ -102,64 +106,70 @@ export default async function HomePage({ searchParams }: HomePageProps) {
         initialLowSpec={initialLowSpec}
       />
 
-      {/* SSR-visible 8-week AI omission discovery strip + direct GenRank links */}
-      <section className="ticket-frame p-4 sm:p-5" aria-label="8주 AI 원문 누락 분석 요약">
+      {/* SSR-visible 8-Week KRW Overpayment Discovery Strip */}
+      <section className="ticket-frame p-4 sm:p-5" aria-label="8주 AI 과지출 실측 요약">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
-            <h2 className="font-display text-xl text-[#18181B]">
-              8주 실제 응답에서 확인한 누락 ({rep.weekRange.from} ~ {rep.weekRange.to})
+            <h2 className="font-display text-xl text-[var(--ink)]">
+              AI 추천 그대로 각자 결제했다면 얼마나 손해일까?
             </h2>
-            <p className="mt-0.5 text-xs text-[#52525B]">
-              총 {rep.totalOkResponses}건의{' '}
+            <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
+              {rep.weekRange.from} ~ {rep.weekRange.to} 실제 응답 {rep.totalOkResponses}건(
               <a
                 href={bundle.primaryQuestionUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-semibold text-[#18181B] underline underline-offset-2"
+                className="font-semibold text-[var(--ink)] underline underline-offset-2"
               >
-                GenRank &ldquo;{bundle.primaryQuestionText}&rdquo; 원페이지 ↗
-              </a>{' '}
-              응답을 게임별 근접 문맥으로 분석한 결과입니다.
+                GenRank 질문 원페이지 ↗
+              </a>
+              ) × Steam 실시간 원화 가격 환산
             </p>
           </div>
           <Link
             href="/analysis"
-            className="rounded border-[1.5px] border-[#18181B] bg-white px-3 py-1.5 text-xs font-bold text-[#18181B] hover:bg-[#F4F1EA]"
+            className="rounded border-[1.5px] border-[var(--ink)] bg-[var(--surface-ticket)] px-3 py-1.5 text-xs font-bold text-[var(--ink)] hover:bg-[var(--bg-muted)]"
           >
-            전체 리포트 보기 →
+            게임별 과지출 표 →
           </Link>
         </div>
 
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <div className="rounded border border-[#D97706]/50 bg-[#FFFBEB] p-3.5">
-            <p className="text-xs font-bold text-[#92400E]">1명 구매 무료 초대 안내 누락</p>
-            <p className="font-mono-num mt-1 text-2xl font-bold text-[#18181B]">
-              {freePct}%
-              <span className="ml-2 text-xs font-semibold text-[#52525B]">
-                ({rep.freeInviteOption.omittedResponses}/{rep.freeInviteOption.eligibleResponses}건)
-              </span>
+        <div className="mt-3.5 grid gap-2.5 sm:grid-cols-3">
+          <div className="badge-warn rounded-lg p-3.5">
+            <p className="text-[11px] font-bold">누락 1건당 평균 과지출</p>
+            <p className="font-mono-num mt-1 text-2xl font-bold text-[var(--ink)]">
+              {formatKrw(overpay.averageOverpayPerOmissionKrw)}
             </p>
-            <p className="mt-1.5 text-xs leading-relaxed text-[#52525B]">
-              Friend’s Pass나 Remote Play Together 지원 게임을 추천하면서, 해당 게임 설명 근처에 무료 초대 옵션을 적지 않은 비율입니다.
+            <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
+              무료 초대 누락 {freePct}% ({rep.freeInviteOption.omittedResponses}/{rep.freeInviteOption.eligibleResponses}건)
             </p>
           </div>
 
-          <div className="rounded border border-[#E11D48]/40 bg-[#FFF1F2] p-3.5">
-            <p className="text-xs font-bold text-[#9F1239]">2인 전용 인원 제한 안내 누락</p>
-            <p className="font-mono-num mt-1 text-2xl font-bold text-[#18181B]">
-              {twoPct}%
-              <span className="ml-2 text-xs font-semibold text-[#52525B]">
-                ({rep.twoPlayerLimit.omittedResponses}/{rep.twoPlayerLimit.eligibleResponses}건)
-              </span>
+          <div className="badge-stop rounded-lg p-3.5">
+            <p className="text-[11px] font-bold">8주 누적 과지출 위험액</p>
+            <p className="font-mono-num mt-1 text-2xl font-bold text-[var(--ink)]">
+              {formatKrw(overpay.cumulativeOverpayKrw)}
             </p>
-            <p className="mt-1.5 text-xs leading-relaxed text-[#52525B]">
-              잇 테이크 투·스플릿 픽션·포털 2 등 2인 전용 게임을 추천하면서, 해당 게임 설명 근처에 인원 제한을 적지 않은 비율입니다.
+            <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
+              누락 추천 1건당 1팀이 전원 개별 구매 시 가정
+            </p>
+          </div>
+
+          <div className="badge-ok rounded-lg p-3.5">
+            <p className="text-[11px] font-bold">1/N 공구 최저 단가</p>
+            <p className="font-mono-num mt-1 text-2xl font-bold text-[var(--ink)]">
+              {overpay.cheapestOneCopyDeals[0]
+                ? `${formatKrw(overpay.cheapestOneCopyDeals[0].perPersonKrw)}/인`
+                : '-'}
+            </p>
+            <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
+              {overpay.cheapestOneCopyDeals[0]?.gameNameKo} · 2인 제한 누락 {twoPct}%
             </p>
           </div>
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-dashed border-[#A1A1AA] pt-3 text-[11px] text-[#52525B]">
-          <span className="font-bold text-[#18181B]">
+        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-dashed border-[var(--line-soft)] pt-3 text-[11px] text-[var(--ink-muted)]">
+          <span className="font-bold text-[var(--ink)]">
             저사양 노트북 질문 교차 ({bundle.lowSpecSummary.matchedGameKeys.length}종):
           </span>
           {bundle.lowSpecSummary.matchedGameKeys.map((k) => {
@@ -169,7 +179,7 @@ export default async function HomePage({ searchParams }: HomePageProps) {
               <Link
                 key={g.key}
                 href={`/games/${g.key}`}
-                className="font-semibold text-[#065F46] underline underline-offset-2"
+                className="font-semibold text-[var(--ok-fg)] underline underline-offset-2"
               >
                 {g.displayNameKo}
               </Link>
@@ -179,7 +189,7 @@ export default async function HomePage({ searchParams }: HomePageProps) {
             href={bundle.lowSpecQuestionUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="ml-auto font-semibold text-[#18181B] underline underline-offset-2"
+            className="ml-auto font-semibold text-[var(--ink)] underline underline-offset-2"
           >
             저사양 질문 원페이지 ↗
           </a>

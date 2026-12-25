@@ -196,12 +196,51 @@ export interface SeatAllocationResult {
   naiveAdditionalCostKrw: number;
   smartAdditionalCostKrw: number;
   savedKrw: number;
+  totalIfEachBuysKrw: number;
+  perPersonIfEachBuysKrw: number;
+  perPersonDutchPayKrw: number;
+  dutchPaySavingsPercent: number;
   lowSpecWarning: boolean;
   controllerCaveatKo: string | null;
   verdictBadgeKo: string;
   verdictSummaryKo: string;
   seatAssignments: SeatAssignment[];
   discordInviteText: string;
+}
+
+export interface GameOverpaymentRow {
+  gameKey: string;
+  gameNameKo: string;
+  inviteMode: InviteMode;
+  targetPlayers: number;
+  priceKrw: number;
+  discountPercent: number;
+  omittedMentions: number;
+  totalMentions: number;
+  extraCopiesPerParty: number;
+  overpayPerPartyKrw: number;
+  cumulativeOverpayKrw: number;
+  perPersonOneCopyKrw: number;
+  genrankUrl: string;
+}
+
+export interface OneCopyDeal {
+  gameKey: string;
+  gameNameKo: string;
+  inviteMode: InviteMode;
+  priceKrw: number;
+  discountPercent: number;
+  targetPlayers: number;
+  perPersonKrw: number;
+  genrankUrl: string;
+}
+
+export interface OverpaymentReport8w {
+  totalOmittedMentions: number;
+  averageOverpayPerOmissionKrw: number;
+  cumulativeOverpayKrw: number;
+  byGame: GameOverpaymentRow[];
+  cheapestOneCopyDeals: OneCopyDeal[];
 }
 
 export interface GenRankRun {

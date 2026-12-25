@@ -74,6 +74,10 @@ describe('allocatePartySeats', () => {
     expect(res.copiesToBuy).toBe(1);
     expect(res.smartAdditionalCostKrw).toBe(6500);
     expect(res.savedKrw).toBe(19500);
+    expect(res.perPersonIfEachBuysKrw).toBe(6500);
+    expect(res.perPersonDutchPayKrw).toBe(1625);
+    expect(res.dutchPaySavingsPercent).toBe(75);
+    expect(res.discordInviteText).toContain('1인당 ₩1,625');
     expect(res.seatAssignments[0]?.role).toBe('HOST_TO_BUY');
   });
 

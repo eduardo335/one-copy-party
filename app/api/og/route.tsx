@@ -1,5 +1,6 @@
 import { ImageResponse } from 'next/og';
 import { NextRequest } from 'next/server';
+import { computeOverpaymentReport } from '@/lib/engine/overpayment';
 import { formatKrw } from '@/lib/engine/seat-allocator';
 import { loadEditionBundle } from '@/lib/storage/blob-loader';
 
@@ -12,12 +13,10 @@ async function loadKoreanFont(): Promise<ArrayBuffer | null> {
   if (fontLoadAttempted) return cachedFontData;
   fontLoadAttempted = true;
   try {
-    // Request a static TTF/WOFF font from Google Fonts CSS (satori supports TTF/OTF/WOFF, not WOFF2)
     const cssRes = await fetch(
       'https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@700&display=swap',
       {
         headers: {
-          // Older UA triggers TTF format from Google Fonts so Satori can parse glyphs reliably
           'User-Agent': 'Mozilla/5.0 (Linux; U; Android 2.2) AppleWebKit/533.1',
         },
       }
@@ -62,13 +61,13 @@ export async function GET(request: NextRequest) {
     ? [{ name: 'Noto Sans KR', data: fontData, style: 'normal' as const, weight: 700 as const }]
     : undefined;
 
-  let badgeText = 'GENRANK × STEAM · CO-OP SEAT TICKET';
+  let badgeText = '1/N CO-OP TICKET · GENRANK × STEAM';
   let badgeBg = '#ECFDF5';
   let badgeFg = '#065F46';
   let titleText = hasKoFont ? '한 명만 사면 돼?' : 'One Copy Party?';
   let subtitleText = hasKoFont
-    ? '오늘 밤 협동게임 소집기 · 친구 수만 누르면 좌석과 절약 금액을 계산합니다'
-    : 'Check who buys, who joins free, and how many seats fit tonight.';
+    ? '1/N 더치페이 공구 티켓 · Steam 실시간 원화 · Gamepad 감지'
+    : '1/N Dutch-pay ticket, Steam KRW pricing, live Gamepad check.';
   let footLeft = loaded.ok ? `WEEK ${loaded.bundle.latestWeekStart}` : 'LIVE DATA';
   let footRight = 'Source: GenRank.com';
   let highlightBig = '';
@@ -81,33 +80,55 @@ export async function GET(request: NextRequest) {
       badgeText = `${badge.text} · MAX ${game.maxPlayers}P`;
       badgeBg = badge.bg;
       badgeFg = badge.fg;
-      titleText = hasKoFont ? `${game.displayNameKo} (${game.displayNameEn})` : game.displayNameEn;
+      titleText = hasKoFont ? game.displayNameKo : game.displayNameEn;
+      const targetP =
+        game.inviteMode === 'GIFT_COPY_BUNDLE'
+          ? 2
+          : Math.max(2, game.maxRemotePlayPlayers ?? game.maxPlayers);
+      const perPerson = game.steam.isFree ? 0 : Math.ceil(game.steam.priceKrw / targetP);
       subtitleText = hasKoFont
-        ? `8주 AI 추천 ${game.totalMentions8w}회 · 최근 주 ${game.latestWeekMentions}/6 채널 · 최대 ${game.maxPlayers}인`
-        : `8w AI Mentions: ${game.totalMentions8w} · Latest: ${game.latestWeekMentions}/6 · Max ${game.maxPlayers}P`;
-      highlightBig = game.steam.isFree ? 'FREE' : formatKrw(game.steam.priceKrw);
-      highlightSub = game.steam.discountPercent > 0 ? `STEAM -${game.steam.discountPercent}%` : 'STEAM KRW';
+        ? `Steam ${game.steam.isFree ? '무료' : formatKrw(game.steam.priceKrw)} · 8주 AI ${game.totalMentions8w}회 · 최대 ${game.maxPlayers}인`
+        : `8w AI Mentions: ${game.totalMentions8w} · Max ${game.maxPlayers}P`;
+      highlightBig =
+        game.inviteMode === 'EACH_MUST_OWN'
+          ? formatKrw(game.steam.priceKrw)
+          : game.steam.isFree
+          ? 'FREE'
+          : `${formatKrw(perPerson)}`;
+      highlightSub =
+        game.inviteMode === 'EACH_MUST_OWN'
+          ? 'EACH COPY'
+          : game.steam.isFree
+          ? 'ALL FREE'
+          : hasKoFont
+          ? `${targetP}인 1/N 인당 단가`
+          : `PER PLAYER (${targetP}P)`;
       footLeft = `WEEK ${loaded.bundle.latestWeekStart} · ${game.genrankPrimarySlug}`;
     }
-  } else if (loaded.ok && view === 'analysis') {
-    const rep = loaded.bundle.omissionReport;
-    const freePct = Math.round(rep.freeInviteOption.omittedRate * 100);
-    const twoPct = Math.round(rep.twoPlayerLimit.omittedRate * 100);
-    badgeText = `${rep.weeksCount}-WEEK AI OMISSION REPORT`;
-    badgeBg = '#FFFBEB';
-    badgeFg = '#92400E';
-    titleText = hasKoFont ? 'AI가 협동게임 추천에서 빼먹은 조건' : 'What AI Omitted in Co-op Picks';
-    subtitleText = hasKoFont
-      ? `${rep.weekRange.from} ~ ${rep.weekRange.to} 실제 응답 ${rep.totalOkResponses}건 분석`
-      : `${rep.weekRange.from} to ${rep.weekRange.to} · ${rep.totalOkResponses} live responses`;
-    highlightBig = `${freePct}%`;
-    highlightSub = hasKoFont ? `1명 구매 무료초대 누락 · 2인 제한 누락 ${twoPct}%` : `FREE INVITE OMITTED · 2P LIMIT ${twoPct}%`;
   } else if (loaded.ok) {
-    const freePct = Math.round(loaded.bundle.omissionReport.freeInviteOption.omittedRate * 100);
-    highlightBig = `${freePct}%`;
-    highlightSub = hasKoFont
-      ? '8주간 AI가 무료 초대 방식을 누락한 비율'
-      : 'AI OMITTED 1-COPY FREE INVITE (8W)';
+    const rep = loaded.bundle.omissionReport;
+    const overpay = computeOverpaymentReport(loaded.bundle.games, rep);
+    if (view === 'analysis') {
+      badgeText = `${rep.weeksCount}-WEEK KRW OVERPAYMENT REPORT`;
+      badgeBg = '#FFFBEB';
+      badgeFg = '#92400E';
+      titleText = hasKoFont ? 'AI 추천대로 샀을 때 과지출액' : 'Overpayment From AI Omissions';
+      subtitleText = hasKoFont
+        ? `${rep.weekRange.from} ~ ${rep.weekRange.to} · 응답 ${rep.totalOkResponses}건 × Steam 실시간 KRW`
+        : `${rep.weekRange.from} to ${rep.weekRange.to} · ${rep.totalOkResponses} responses`;
+      highlightBig = formatKrw(overpay.averageOverpayPerOmissionKrw);
+      highlightSub = hasKoFont ? '누락 1건당 평균 과지출' : 'AVG OVERPAY / PARTY';
+    } else {
+      const deal = overpay.cheapestOneCopyDeals[0];
+      highlightBig = deal ? formatKrw(deal.perPersonKrw) : `${Math.round(rep.freeInviteOption.omittedRate * 100)}%`;
+      highlightSub = deal
+        ? hasKoFont
+          ? `최저 1/N 인당 (${deal.gameNameKo})`
+          : 'LOWEST 1/N PER PLAYER'
+        : hasKoFont
+        ? '무료 초대 누락률'
+        : 'FREE INVITE OMITTED';
+    }
   }
 
   return new ImageResponse(
@@ -180,10 +201,10 @@ export async function GET(request: NextRequest) {
                   backgroundColor: '#18181B',
                   color: '#F4F1EA',
                   borderRadius: '10px',
-                  maxWidth: '280px',
+                  maxWidth: '300px',
                 }}
               >
-                <div style={{ display: 'flex', fontSize: 50, fontWeight: 700, lineHeight: 1 }}>
+                <div style={{ display: 'flex', fontSize: 48, fontWeight: 700, lineHeight: 1 }}>
                   {highlightBig}
                 </div>
                 <div style={{ display: 'flex', fontSize: 15, marginTop: '10px', color: '#D4D4D8', textAlign: 'right', lineHeight: 1.35 }}>
