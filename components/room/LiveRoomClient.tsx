@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   CheckIcon,
@@ -25,6 +25,10 @@ interface LiveRoomClientProps {
   initialAllocation: SeatAllocationResult;
   initialSeatParam?: number;
 }
+
+const POLL_INTERVAL_MS = 15_000;
+const POLL_MAX_DURATION_MS = 10 * 60 * 1000;
+const POLL_MAX_ATTEMPTS = 40;
 
 export function LiveRoomClient({
   initialRoom,
@@ -57,13 +61,20 @@ export function LiveRoomClient({
   );
   const [detectedPads, setDetectedPads] = useState(0);
   const [gamepadSupported, setGamepadSupported] = useState(true);
+  const [myClaimedSeat, setMyClaimedSeat] = useState<number | null>(null);
 
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
+  const [statusMessage, setStatusMessage] = useState<{ kind: 'ok' | 'warn' | 'err'; text: string } | null>(
     null
   );
+  const [pollError, setPollError] = useState<string | null>(null);
+  const [pollPausedNote, setPollPausedNote] = useState<string | null>(null);
   const [copied, setCopied] = useState<'idle' | 'link' | 'discord'>('idle');
+
+  const pollStartedAtRef = useRef<number>(Date.now());
+  const pollCountRef = useRef<number>(0);
+  const pollStoppedRef = useRef<boolean>(false);
 
   // Detect THIS visitor's own physical controllers via Gamepad API
   useEffect(() => {
@@ -88,7 +99,6 @@ export function LiveRoomClient({
     };
   }, []);
 
-  // Keep form synced when switching seat tab
   function selectSeat(idx: number) {
     setSelectedSeat(idx);
     const s = room.seats[idx];
@@ -101,10 +111,21 @@ export function LiveRoomClient({
     setStatusMessage(null);
   }
 
-  async function refreshRoom() {
-    setRefreshing(true);
+  const refreshRoom = useCallback(async (fromPoll = false) => {
+    if (!fromPoll) setRefreshing(true);
     try {
       const res = await fetch(`/api/rooms/${encodeURIComponent(room.code)}`, { cache: 'no-store' });
+      if (res.status === 410 || res.status === 404 || res.status === 503) {
+        pollStoppedRef.current = true;
+        setPollError(
+          res.status === 410
+            ? '이 파티 티켓은 유효 기간이 지나 만료되었습니다. 자동 갱신을 중지했습니다.'
+            : res.status === 404
+            ? '파티 티켓을 찾을 수 없어 자동 갱신을 중지했습니다.'
+            : '저장소 응답이 지연되어 자동 갱신을 잠시 멈췄습니다. 수동 새로고침을 눌러 주세요.'
+        );
+        return;
+      }
       if (!res.ok) return;
       const data = (await res.json()) as {
         room: LivePartyRoom;
@@ -114,29 +135,42 @@ export function LiveRoomClient({
       setRoom(data.room);
       setGame(data.game);
       setAllocation(data.allocation);
+      setPollError(null);
+    } catch {
+      if (!fromPoll) {
+        setStatusMessage({ kind: 'err', text: '네트워크 오류로 상태를 새로고침하지 못했습니다.' });
+      }
     } finally {
-      setRefreshing(false);
+      if (!fromPoll) setRefreshing(false);
     }
-  }
+  }, [room.code]);
 
-  // Lightweight visibility-aware polling (8s, stops once full or after 10 minutes)
+  // Bounded polling with refs so updates NEVER reset the 10-minute / 40-attempt cap
   useEffect(() => {
-    const joinedAll = room.seats.slice(0, room.partySize).every((s) => s.joined);
-    if (joinedAll) return;
+    pollStartedAtRef.current = Date.now();
+    pollCountRef.current = 0;
+    pollStoppedRef.current = false;
 
-    const startedAt = Date.now();
     const timer = setInterval(() => {
-      if (Date.now() - startedAt > 10 * 60 * 1000) {
+      if (pollStoppedRef.current) {
         clearInterval(timer);
         return;
       }
-      if (document.visibilityState === 'visible') {
-        void refreshRoom();
+      const elapsed = Date.now() - pollStartedAtRef.current;
+      if (elapsed >= POLL_MAX_DURATION_MS || pollCountRef.current >= POLL_MAX_ATTEMPTS) {
+        pollStoppedRef.current = true;
+        clearInterval(timer);
+        setPollPausedNote('절약을 위해 자동 갱신이 종료되었습니다. 최신 상태는 [새로고침]을 눌러 확인하세요.');
+        return;
       }
-    }, 8000);
+      if (document.visibilityState === 'visible') {
+        pollCountRef.current += 1;
+        void refreshRoom(true);
+      }
+    }, POLL_INTERVAL_MS);
+
     return () => clearInterval(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [room.code, room.partySize, room.seats]);
+  }, [room.code, refreshRoom]);
 
   async function handleCheckIn(e: React.FormEvent) {
     e.preventDefault();
@@ -144,6 +178,8 @@ export function LiveRoomClient({
     setStatusMessage(null);
 
     const padStatus: LivePadStatus = detectedPads > 0 ? 'detected' : manualPadChoice;
+    const detectedCount = detectedPads > 0 ? Math.max(1, detectedPads) : 0;
+
     try {
       const res = await fetch(`/api/rooms/${encodeURIComponent(room.code)}`, {
         method: 'PATCH',
@@ -154,7 +190,7 @@ export function LiveRoomClient({
           joined: true,
           ownsGame,
           padStatus,
-          detectedPadCount: detectedPads,
+          detectedPadCount: detectedCount,
         }),
       });
       const data = (await res.json()) as {
@@ -163,6 +199,14 @@ export function LiveRoomClient({
         allocation?: SeatAllocationResult;
         error?: string;
       };
+      if (res.status === 409) {
+        await refreshRoom(false);
+        setStatusMessage({
+          kind: 'warn',
+          text: data.error || '다른 친구와 동시에 저장되어 충돌했습니다. 최신 상태를 반영했으니 다시 눌러 주세요.',
+        });
+        return;
+      }
       if (!res.ok || !data.room || !data.allocation || !data.game) {
         setStatusMessage({ kind: 'err', text: data.error || '좌석 저장에 실패했습니다.' });
         return;
@@ -170,11 +214,13 @@ export function LiveRoomClient({
       setRoom(data.room);
       setGame(data.game);
       setAllocation(data.allocation);
+      setMyClaimedSeat(selectedSeat);
       setStatusMessage({
         kind: 'ok',
-        text: data.allocation.smartAdditionalCostKrw === 0 && ownsGame
-          ? '탑승 완료! 보유 확인으로 방 전체 추가 결제액이 ₩0이 되었습니다.'
-          : '좌석 탑승 정보가 반영되었습니다.',
+        text:
+          data.allocation.canEveryonePlay && data.allocation.smartAdditionalCostKrw === 0 && ownsGame
+            ? '탑승 완료! 보유 확인으로 방 전체 추가 결제액이 ₩0이 되었습니다.'
+            : '좌석 탑승 정보가 반영되었습니다.',
       });
     } catch {
       setStatusMessage({ kind: 'err', text: '네트워크 오류로 저장하지 못했습니다.' });
@@ -192,6 +238,9 @@ export function LiveRoomClient({
     nextUnjoinedSeat >= 0
       ? `/room/${room.code}?as=${nextUnjoinedSeat + 1}`
       : `/room/${room.code}?as=2`;
+  const selectedSeatObj = room.seats[selectedSeat];
+  const selectedSeatTakenByOther =
+    Boolean(selectedSeatObj?.joined) && myClaimedSeat !== selectedSeat;
 
   async function copyShareLink() {
     const url = `${window.location.origin}/room/${room.code}`;
@@ -234,6 +283,17 @@ export function LiveRoomClient({
         </span>
       </div>
 
+      {pollError && (
+        <p role="alert" className="badge-stop rounded-lg px-3.5 py-2 text-xs font-bold">
+          {pollError}
+        </p>
+      )}
+      {!pollError && pollPausedNote && (
+        <p role="status" className="badge-neutral rounded-lg px-3.5 py-2 text-xs font-semibold">
+          {pollPausedNote}
+        </p>
+      )}
+
       {/* Live Shared Ticket */}
       <section className="ticket-frame overflow-hidden" aria-label="실시간 협동게임 탑승 티켓">
         <div className="p-4 sm:p-5">
@@ -271,30 +331,46 @@ export function LiveRoomClient({
             </div>
 
             <div className="shrink-0 rounded-lg bg-[var(--accent-invert-bg)] px-3.5 py-2.5 text-right text-[var(--accent-invert-fg)]">
-              <p className="text-[10px] opacity-80">현재 방 결제 총액</p>
+              <p className="text-[10px] opacity-80">
+                {!allocation.canEveryonePlay ? '정원 상태' : '현재 방 결제 총액'}
+              </p>
               <p className="font-mono-num text-2xl font-bold leading-tight">
-                {formatKrw(allocation.smartAdditionalCostKrw)}
+                {!allocation.canEveryonePlay
+                  ? `초과 ${allocation.overflowCount}명`
+                  : formatKrw(allocation.smartAdditionalCostKrw)}
               </p>
               <p className="font-mono-num text-[10px] opacity-85">
-                {allocation.smartAdditionalCostKrw === 0
+                {!allocation.canEveryonePlay
+                  ? `최대 ${game.maxPlayers}인 게임`
+                  : allocation.smartAdditionalCostKrw === 0
                   ? '추가 구매 ₩0 · 바로 실행!'
                   : `1/N 인당 ${formatKrw(allocation.dutchPaySplit.basePerPersonKrw)}`}
               </p>
             </div>
           </div>
 
-          {allocation.smartAdditionalCostKrw === 0 && allocation.ownerCount > 0 && hostSeat && (
-            <div className="badge-ok mt-3 rounded-lg px-3.5 py-2.5 text-xs font-bold">
-              {hostSeat.name}님이 게임을 보유하고 있어 {formatKrw(allocation.unitPriceKrw)} → ₩0으로 바뀌었습니다!{' '}
-              {hostSeat.name}님이 호스트로 실행하고 나머지는 무료로 합류합니다.
+          {!allocation.canEveryonePlay ? (
+            <div className="badge-stop mt-3 rounded-lg px-3.5 py-2.5 text-xs font-bold">
+              이 게임은 최대 {game.maxPlayers}인까지 가능해 {room.partySize}명이 모두 참여할 수 없습니다. 새 게임을 선택해 주세요.
             </div>
+          ) : (
+            allocation.smartAdditionalCostKrw === 0 &&
+            allocation.ownerCount > 0 &&
+            hostSeat && (
+              <div className="badge-ok mt-3 rounded-lg px-3.5 py-2.5 text-xs font-bold">
+                {hostSeat.name}님이 게임을 보유하고 있어 {formatKrw(allocation.unitPriceKrw)} → ₩0으로 바뀌었습니다!{' '}
+                {hostSeat.name}님이 호스트로 실행하고 나머지는 무료로 합류합니다.
+              </div>
+            )
           )}
 
-          {allocation.copiesToBuy > 0 && allocation.dutchPaySplit.remainderKrw > 0 && (
-            <p className="mt-2 font-mono-num text-xs text-[var(--ink-muted)]">
-              정산 상세: {allocation.dutchPaySplit.summaryKo}
-            </p>
-          )}
+          {allocation.canEveryonePlay &&
+            allocation.copiesToBuy > 0 &&
+            allocation.dutchPaySplit.remainderKrw > 0 && (
+              <p className="mt-2 font-mono-num text-xs text-[var(--ink-muted)]">
+                정산 상세: {allocation.dutchPaySplit.summaryKo}
+              </p>
+            )}
         </div>
 
         {/* Seat Board */}
@@ -303,7 +379,7 @@ export function LiveRoomClient({
             <span className="font-bold text-[var(--ink)]">실시간 좌석 현황</span>
             <button
               type="button"
-              onClick={() => void refreshRoom()}
+              onClick={() => void refreshRoom(false)}
               disabled={refreshing}
               className="rounded border border-[var(--line-soft)] bg-[var(--surface-ticket)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink)] hover:border-[var(--ink)] disabled:opacity-60"
             >
@@ -380,6 +456,12 @@ export function LiveRoomClient({
             개인 Steam ID/라이브러리는 저장하지 않습니다
           </span>
         </div>
+
+        {selectedSeatTakenByOther && (
+          <p className="badge-warn rounded px-3 py-2 text-[11px] font-semibold">
+            이미 탑승 완료된 좌석입니다. 본인 좌석을 수정하는 게 아니라면 위에서 &lsquo;대기 중&rsquo;인 다른 좌석을 선택해 주세요.
+          </p>
+        )}
 
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="block space-y-1 text-xs">
@@ -505,7 +587,11 @@ export function LiveRoomClient({
           <p
             role="status"
             className={`rounded px-3 py-2 text-xs font-bold ${
-              statusMessage.kind === 'ok' ? 'badge-ok' : 'badge-stop'
+              statusMessage.kind === 'ok'
+                ? 'badge-ok'
+                : statusMessage.kind === 'warn'
+                ? 'badge-warn'
+                : 'badge-stop'
             }`}
           >
             {statusMessage.text}

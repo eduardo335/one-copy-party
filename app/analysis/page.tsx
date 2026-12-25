@@ -171,7 +171,7 @@ export default async function AnalysisPage() {
           8주 AI 응답의 구매 조건 안내 분석 (분모 분리 기준)
         </h2>
         <p className="mt-1 text-xs leading-relaxed text-[var(--ink-muted)]">
-          원 질문에는 인원·예산 조건이 없으므로 안내 미검출이 AI의 오류를 뜻하지 않습니다. 각 게임 이름의 문단·목록·표 행만 분리해 타 게임 설명의 혼입을 막고, 원문 미매칭 건은 분모에서 제외했습니다.
+          원 질문에는 인원·예산 조건이 없으므로 안내 미검출이 AI의 오류를 뜻하지 않습니다. 게임별 무료 초대 관련 표현의 검출 여부를 분석했으며, 안내된 구매 방식의 사실 여부는 별도로 검증하지 않았습니다. 각 게임 이름의 문단·목록·표 행만 분리하고 원문 미매칭 건은 분모에서 제외했습니다.
         </p>
 
         <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
@@ -192,12 +192,12 @@ export default async function AnalysisPage() {
           </div>
 
           <div className="badge-neutral rounded-lg p-3.5">
-            <p className="text-[11px] font-bold">게임별 가상 구매 차액 (참고)</p>
+            <p className="text-[11px] font-bold">미검출 게임 언급당 평균 가상 차액 (참고)</p>
             <p className="font-mono-num mt-1 text-2xl font-bold text-[var(--ink)]">
               {formatKrw(overpay.averageOverpayPerOmissionKrw)}
             </p>
             <p className="mt-0.5 text-[10px] leading-snug text-[var(--ink-muted)]">
-              게임별 최대 무료초대 인원 · {steamFetchedDate} Steam 가격 가정 (실제 결제/피해 조사 아님)
+              게임별 최대 무료초대 인원 · {steamFetchedDate} Steam 가격 가중 평균 (실제 결제/피해 조사 아님)
             </p>
           </div>
         </div>

@@ -56,9 +56,10 @@
    - 2~6명 인원을 누르면 이번 주 AI 6곳의 첫 등장 게임에 좌석 도트(`● ● ○ ○`)가 실시간으로 채워지고 정원 초과 여부를 즉시 표시
    - **절취선 버튼(`아무도 빼지 않고 다시 찾기`)** 을 누르면 **같은 AI 답변 원문 안의 1카피 대안**으로 티켓이 뒤집히고, 카드별 원문 발췌와 GenRank 원문 질문 링크를 바로 확인
 2. **친구가 탑승할 때마다 가격이 바뀌는 실시간 티켓 ([`app/room/[code]/page.tsx`](./app/room/[code]/page.tsx), [`components/room/LiveRoomClient.tsx`](./components/room/LiveRoomClient.tsx), [`lib/storage/room-store.ts`](./lib/storage/room-store.ts))**
-   - [`POST /api/rooms`](./app/api/rooms/route.ts)로 익명 파티 방 생성 (24시간 만료, Vercel Private Blob `useCache: false` + 로컬 원자적 파일 폴백)
-   - [`GET/PATCH /api/rooms/[code]`](./app/api/rooms/[code]/route.ts)로 친구가 각자 닉네임·보유 여부·컨트롤러(`Gamepad API` 기기 실측 vs 수동 명시 분리)를 제출하면 **총 결제액(`₩6,500 → ₩0`)과 호스트 배정**이 즉시 바뀜
-   - 개인 Steam ID/전체 라이브러리는 저장하지 않으며, 방 페이지는 `noindex` 처리
+   - [`POST /api/rooms`](./app/api/rooms/route.ts)로 익명 파티 방 생성 (24시간 만료, 정원 초과·패드 상태 모순 `400` 차단, IP/인스턴스 생성 빈도 제한 `429`, Vercel Private Blob `useCache: false` + 로컬 락파일 폴백)
+   - [`GET/PATCH /api/rooms/[code]`](./app/api/rooms/[code]/route.ts)는 **`ETag`(`ifMatch`, 약한 `W/` 정규화) 조건부 쓰기 + 충돌 시 재조회·좌석 재병합(최대 4회, 초과 시 `409`)**으로 동시 탑승 시 기록 유실을 방지합니다.
+   - 친구가 각자 닉네임·보유 여부·컨트롤러(`Gamepad API` 기기 실측 vs 수동 명시 분리)를 제출하면 **총 결제액(`₩6,500 → ₩0`)과 호스트 배정**이 즉시 바뀌며, 방 OG(`/api/og?room=...`)는 `no-store`로 최신 상태를 반영합니다.
+   - 폴링은 `useRef` 기반 `15초 간격 · 최대 10분/40회` 상한으로 제한되며 `410`/`503` 시 즉시 중단하고, 개인 Steam ID/전체 라이브러리는 저장하지 않습니다.
 3. **정확한 좌석 배정 & 1원 보존 1/N 정산 ([`lib/engine/seat-allocator.ts`](./lib/engine/seat-allocator.ts), [`components/party/PartyLobbyClient.tsx`](./components/party/PartyLobbyClient.tsx))**
    - 초대 절약률은 **순수 추가 구매 비용(`naiveAdditionalCostKrw`) 기준**으로 계산 (`리썰 컴퍼니` 4인·1명 보유 → 절약 `₩0`, `0%`)
    - 나머지 1원 보존 정수 분할 (`오버쿡드! 2` 3인 `₩6,500` → `₩2,166 + ₩2,167 + ₩2,167`)
@@ -90,7 +91,7 @@ npm install
 cp .env.example .env.local
 # .env.local에 GENRANK_API_KEY 입력 (BLOB_READ_WRITE_TOKEN 미입력 시 .local-blob/ 모드)
 
-npm test          # 8개 테스트 파일, 29/29 통과
+npm test          # 8개 테스트 파일, 30/30 통과 (동시 탑승 직렬화 포함)
 npm run typecheck # TypeScript 타입 오류 0건
 npm run build
 npm run refresh:local

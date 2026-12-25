@@ -56,4 +56,50 @@ describe('room-store (local atomic fallback)', () => {
     expect(bad.ok).toBe(false);
     if (!bad.ok) expect(bad.reason).toBe('INVALID_CODE');
   });
+
+  it('serializes concurrent seat check-ins without losing either update', async () => {
+    const concCode = 'cnc7r2m';
+    const now = new Date('2026-12-25T13:00:00Z');
+    await createLiveRoom({
+      editionRev: '2026-12-20-r2',
+      gameKey: 'overcooked-2',
+      partySize: 4,
+      lowSpecRequired: false,
+      hostNickname: '방장',
+      hostOwnsGame: false,
+      customCode: concCode,
+      now,
+    });
+
+    try {
+      const [res1, res2] = await Promise.all([
+        updateLiveRoomSeat(
+          concCode,
+          { seatIndex: 1, nickname: '친구2', joined: true, ownsGame: true, padStatus: 'manual_yes' },
+          new Date(now.getTime() + 100)
+        ),
+        updateLiveRoomSeat(
+          concCode,
+          { seatIndex: 2, nickname: '친구3', joined: true, ownsGame: false, padStatus: 'manual_no' },
+          new Date(now.getTime() + 100)
+        ),
+      ]);
+
+      expect(res1.ok).toBe(true);
+      expect(res2.ok).toBe(true);
+
+      const final = await loadLiveRoom(concCode, new Date(now.getTime() + 200));
+      expect(final.ok).toBe(true);
+      if (final.ok) {
+        expect(final.room.seats[1]?.joined).toBe(true);
+        expect(final.room.seats[1]?.ownsGame).toBe(true);
+        expect(final.room.seats[2]?.joined).toBe(true);
+        expect(final.room.seats[2]?.ownsGame).toBe(false);
+      }
+    } finally {
+      await fs.rm(path.join(process.cwd(), '.local-blob', 'rooms', `${concCode}.json`), {
+        force: true,
+      });
+    }
+  });
 });

@@ -168,6 +168,7 @@ export function buildAiSeatingStage(
         key: a.game.key,
         nameKo: a.game.displayNameKo,
       })),
+      paidFallbackGameKey: bestAlt ? null : paidFallbacks[0]?.game.key ?? null,
       paidFallbackGameNameKo: bestAlt ? null : paidFallbacks[0]?.game.displayNameKo ?? null,
       genrankQuestionUrl: questionUrl,
       firstGameGenrankUrl: first.genrankUrl,

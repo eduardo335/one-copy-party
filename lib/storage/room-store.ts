@@ -9,6 +9,15 @@ import type { LivePadStatus, LivePartyRoom, LiveRoomSeat } from '../types';
 export const ROOM_TTL_MS = 24 * 60 * 60 * 1000;
 const BLOB_TIMEOUT_MS = 8000;
 const CODE_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+const MAX_UPDATE_RETRIES = 4;
+const LOCK_STALE_MS = 5000;
+
+class RoomConflictError extends Error {
+  constructor(message = 'Room ETag conflict') {
+    super(message);
+    this.name = 'RoomConflictError';
+  }
+}
 
 function isRealBlobToken(token: string | undefined): boolean {
   if (!token) return false;
@@ -24,6 +33,27 @@ function getBlobTokenOption(): { token?: string } {
 
 function allowLocalFallback(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.NODE_ENV !== 'production' || env.ALLOW_LOCAL_BLOB_FALLBACK === 'true';
+}
+
+function isBlobPreconditionError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const rec = err as { statusCode?: number; status?: number; name?: string; message?: string };
+  if (rec.statusCode === 412 || rec.status === 412) return true;
+  if (rec.statusCode === 409 || rec.status === 409) return true;
+  const text = `${rec.name ?? ''} ${rec.message ?? ''}`.toLowerCase();
+  return (
+    text.includes('precondition') ||
+    text.includes('etag') ||
+    text.includes('ifmatch') ||
+    text.includes('if-match') ||
+    text.includes('conflict') ||
+    text.includes('already exists') ||
+    text.includes('modified')
+  );
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
 }
 
 export function isValidRoomCode(code: string): boolean {
@@ -43,15 +73,66 @@ export function getRoomBlobPath(code: string): string {
   return `rooms/${code}.json`;
 }
 
-export type LoadRoomResult =
-  | { ok: true; room: LivePartyRoom; source: 'vercel-blob' | 'local-archive' }
-  | {
-      ok: false;
-      reason: 'INVALID_CODE' | 'NOT_FOUND' | 'EXPIRED' | 'STORAGE_UNAVAILABLE';
-      message: string;
-    };
+export type RoomFailureReason =
+  | 'INVALID_CODE'
+  | 'NOT_FOUND'
+  | 'EXPIRED'
+  | 'CONFLICT'
+  | 'STORAGE_UNAVAILABLE';
 
-async function readRoomJson(code: string): Promise<LivePartyRoom | null> {
+export type LoadRoomResult =
+  | { ok: true; room: LivePartyRoom; source: 'vercel-blob' | 'local-archive'; etag?: string }
+  | { ok: false; reason: RoomFailureReason; message: string };
+
+async function withLocalRoomLock<T>(code: string, fn: () => Promise<T>): Promise<T> {
+  const fullPath = path.join(process.cwd(), '.local-blob', getRoomBlobPath(code));
+  const lockPath = `${fullPath}.lock`;
+  await fs.mkdir(path.dirname(fullPath), { recursive: true });
+
+  let handle: fs.FileHandle | null = null;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    try {
+      handle = await fs.open(lockPath, 'wx');
+      break;
+    } catch (err) {
+      if (err && typeof err === 'object' && 'code' in err && err.code === 'EEXIST') {
+        try {
+          const stat = await fs.stat(lockPath);
+          if (Date.now() - stat.mtimeMs > LOCK_STALE_MS) {
+            await fs.rm(lockPath, { force: true }).catch(() => {});
+            continue;
+          }
+        } catch {
+          // Lock removed between open and stat; retry immediately
+          continue;
+        }
+        await sleep(15 + Math.floor(Math.random() * 15));
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  if (!handle) {
+    throw new RoomConflictError('Local room lock timeout');
+  }
+
+  try {
+    return await fn();
+  } finally {
+    await handle.close().catch(() => {});
+    await fs.rm(lockPath, { force: true }).catch(() => {});
+  }
+}
+
+function normalizeStrongEtag(etag: string | undefined): string | undefined {
+  if (!etag) return undefined;
+  return etag.trim().replace(/^W\//i, '');
+}
+
+async function readRoomWithEtag(
+  code: string
+): Promise<{ room: LivePartyRoom; etag?: string; source: 'vercel-blob' | 'local-archive' } | null> {
   const useBlob = shouldUseVercelBlob();
   const relPath = getRoomBlobPath(code);
 
@@ -67,7 +148,11 @@ async function readRoomJson(code: string): Promise<LivePartyRoom | null> {
       });
       if (!res || res.statusCode !== 200 || !res.stream) return null;
       const text = await new Response(res.stream).text();
-      return JSON.parse(text) as LivePartyRoom;
+      return {
+        room: JSON.parse(text) as LivePartyRoom,
+        etag: normalizeStrongEtag(res.blob.etag),
+        source: 'vercel-blob',
+      };
     } finally {
       clearTimeout(timer);
     }
@@ -76,7 +161,12 @@ async function readRoomJson(code: string): Promise<LivePartyRoom | null> {
   const fullPath = path.join(process.cwd(), '.local-blob', relPath);
   try {
     const raw = await fs.readFile(fullPath, 'utf8');
-    return JSON.parse(raw) as LivePartyRoom;
+    const parsed = JSON.parse(raw) as LivePartyRoom;
+    return {
+      room: parsed,
+      etag: `v${parsed.version ?? 0}:${parsed.updatedAt}`,
+      source: 'local-archive',
+    };
   } catch (err) {
     if (err && typeof err === 'object' && 'code' in err && err.code === 'ENOENT') {
       return null;
@@ -85,7 +175,10 @@ async function readRoomJson(code: string): Promise<LivePartyRoom | null> {
   }
 }
 
-async function writeRoomJson(room: LivePartyRoom): Promise<'vercel-blob' | 'local-archive'> {
+async function writeRoomJson(
+  room: LivePartyRoom,
+  options: { ifMatch?: string; allowCreate?: boolean } = {}
+): Promise<'vercel-blob' | 'local-archive'> {
   const useBlob = shouldUseVercelBlob();
   const relPath = getRoomBlobPath(room.code);
   const body = JSON.stringify(room, null, 2);
@@ -96,7 +189,8 @@ async function writeRoomJson(room: LivePartyRoom): Promise<'vercel-blob' | 'loca
     try {
       await put(relPath, body, {
         access: 'private',
-        allowOverwrite: true,
+        allowOverwrite: Boolean(options.ifMatch) || !options.allowCreate,
+        ...(options.ifMatch ? { ifMatch: options.ifMatch } : {}),
         addRandomSuffix: false,
         contentType: 'application/json',
         cacheControlMaxAge: 0,
@@ -104,6 +198,11 @@ async function writeRoomJson(room: LivePartyRoom): Promise<'vercel-blob' | 'loca
         ...getBlobTokenOption(),
       });
       return 'vercel-blob';
+    } catch (err) {
+      if (options.ifMatch && isBlobPreconditionError(err)) {
+        throw new RoomConflictError();
+      }
+      throw err;
     } finally {
       clearTimeout(timer);
     }
@@ -138,9 +237,10 @@ export async function createLiveRoom(
   const nowIso = nowDate.toISOString();
   const expiresAt = new Date(nowDate.getTime() + ROOM_TTL_MS).toISOString();
   const partySize = Math.max(2, Math.min(6, input.partySize));
-  const code = input.customCode && isValidRoomCode(input.customCode)
-    ? input.customCode
-    : generateRoomCode();
+  const code =
+    input.customCode && isValidRoomCode(input.customCode)
+      ? input.customCode
+      : generateRoomCode();
 
   const seats: LiveRoomSeat[] = Array.from({ length: partySize }, (_, idx) => {
     if (idx === 0) {
@@ -167,6 +267,7 @@ export async function createLiveRoom(
 
   const room: LivePartyRoom = {
     code,
+    version: 1,
     editionRev: input.editionRev,
     gameKey: input.gameKey,
     partySize,
@@ -177,7 +278,7 @@ export async function createLiveRoom(
     seats,
   };
 
-  const source = await writeRoomJson(room);
+  const source = await writeRoomJson(room, { allowCreate: true });
   return { room, source };
 }
 
@@ -201,15 +302,15 @@ export async function loadLiveRoom(code: string, now = new Date()): Promise<Load
   }
 
   try {
-    const room = await readRoomJson(clean);
-    if (!room) {
+    const found = await readRoomWithEtag(clean);
+    if (!found) {
       return {
         ok: false,
         reason: 'NOT_FOUND',
         message: '해당 파티 티켓을 찾을 수 없습니다.',
       };
     }
-    const expiresMs = Date.parse(room.expiresAt);
+    const expiresMs = Date.parse(found.room.expiresAt);
     if (!Number.isFinite(expiresMs) || expiresMs <= now.getTime()) {
       return {
         ok: false,
@@ -219,8 +320,9 @@ export async function loadLiveRoom(code: string, now = new Date()): Promise<Load
     }
     return {
       ok: true,
-      room,
-      source: useBlob ? 'vercel-blob' : 'local-archive',
+      room: found.room,
+      source: found.source,
+      etag: found.etag,
     };
   } catch {
     return {
@@ -240,24 +342,7 @@ export interface UpdateSeatPatch {
   detectedPadCount?: number;
 }
 
-export async function updateLiveRoomSeat(
-  code: string,
-  patch: UpdateSeatPatch,
-  now = new Date()
-): Promise<LoadRoomResult> {
-  const loaded = await loadLiveRoom(code, now);
-  if (!loaded.ok) return loaded;
-
-  const { room } = loaded;
-  if (!Number.isInteger(patch.seatIndex) || patch.seatIndex < 0 || patch.seatIndex >= room.partySize) {
-    return {
-      ok: false,
-      reason: 'INVALID_CODE',
-      message: '선택한 좌석 번호가 유효하지 않습니다.',
-    };
-  }
-
-  const nowIso = now.toISOString();
+function applySeatPatch(room: LivePartyRoom, patch: UpdateSeatPatch, nowIso: string): LivePartyRoom {
   const nextSeats = room.seats.map((seat) => {
     if (seat.seatIndex !== patch.seatIndex) return seat;
     return {
@@ -270,21 +355,124 @@ export async function updateLiveRoomSeat(
       updatedAt: nowIso,
     };
   });
-
-  const nextRoom: LivePartyRoom = {
+  return {
     ...room,
+    version: (room.version ?? 0) + 1,
     updatedAt: nowIso,
     seats: nextSeats,
   };
+}
 
-  try {
-    const source = await writeRoomJson(nextRoom);
-    return { ok: true, room: nextRoom, source };
-  } catch {
+/**
+ * Updates a single seat safely under concurrent check-ins:
+ * - Vercel Private Blob: conditional write using `ifMatch: etag`, retrying by
+ *   re-reading the latest room and re-applying only the target seat patch.
+ * - Local archive fallback: exclusive `.lock` file serialization.
+ */
+export async function updateLiveRoomSeat(
+  code: string,
+  patch: UpdateSeatPatch,
+  now = new Date()
+): Promise<LoadRoomResult> {
+  const clean = code.trim().toLowerCase();
+  if (!isValidRoomCode(clean)) {
+    return {
+      ok: false,
+      reason: 'INVALID_CODE',
+      message: '올바르지 않은 파티 티켓 코드입니다.',
+    };
+  }
+
+  const useBlob = shouldUseVercelBlob();
+  if (!useBlob && !allowLocalFallback()) {
     return {
       ok: false,
       reason: 'STORAGE_UNAVAILABLE',
-      message: '좌석 상태를 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.',
+      message: '실시간 티켓 저장소 연결이 준비되지 않았습니다.',
     };
   }
+
+  if (!useBlob) {
+    try {
+      return await withLocalRoomLock(clean, async () => {
+        const loaded = await loadLiveRoom(clean, now);
+        if (!loaded.ok) return loaded;
+        if (
+          !Number.isInteger(patch.seatIndex) ||
+          patch.seatIndex < 0 ||
+          patch.seatIndex >= loaded.room.partySize
+        ) {
+          return {
+            ok: false,
+            reason: 'INVALID_CODE',
+            message: '선택한 좌석 번호가 유효하지 않습니다.',
+          };
+        }
+        const nextRoom = applySeatPatch(loaded.room, patch, now.toISOString());
+        const source = await writeRoomJson(nextRoom);
+        return { ok: true, room: nextRoom, source };
+      });
+    } catch (err) {
+      if (err instanceof RoomConflictError) {
+        return {
+          ok: false,
+          reason: 'CONFLICT',
+          message: '다른 친구와 동시에 저장되어 충돌했습니다. 최신 상태를 확인한 뒤 다시 눌러 주세요.',
+        };
+      }
+      return {
+        ok: false,
+        reason: 'STORAGE_UNAVAILABLE',
+        message: '좌석 상태를 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.',
+      };
+    }
+  }
+
+  for (let attempt = 0; attempt < MAX_UPDATE_RETRIES; attempt++) {
+    const loaded = await loadLiveRoom(clean, now);
+    if (!loaded.ok) return loaded;
+    if (
+      !Number.isInteger(patch.seatIndex) ||
+      patch.seatIndex < 0 ||
+      patch.seatIndex >= loaded.room.partySize
+    ) {
+      return {
+        ok: false,
+        reason: 'INVALID_CODE',
+        message: '선택한 좌석 번호가 유효하지 않습니다.',
+      };
+    }
+
+    const nextRoom = applySeatPatch(loaded.room, patch, now.toISOString());
+    try {
+      const source = await writeRoomJson(nextRoom, {
+        ifMatch: loaded.etag,
+        allowCreate: false,
+      });
+      return { ok: true, room: nextRoom, source };
+    } catch (err) {
+      if (err instanceof RoomConflictError && attempt < MAX_UPDATE_RETRIES - 1) {
+        await sleep(30 * (attempt + 1) + Math.floor(Math.random() * 25));
+        continue;
+      }
+      if (err instanceof RoomConflictError) {
+        return {
+          ok: false,
+          reason: 'CONFLICT',
+          message: '다른 친구와 동시에 저장되어 충돌했습니다. 최신 상태를 확인한 뒤 다시 눌러 주세요.',
+        };
+      }
+      return {
+        ok: false,
+        reason: 'STORAGE_UNAVAILABLE',
+        message: '좌석 상태를 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.',
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    reason: 'CONFLICT',
+    message: '다른 친구와 동시에 저장되어 충돌했습니다. 최신 상태를 확인한 뒤 다시 눌러 주세요.',
+  };
 }

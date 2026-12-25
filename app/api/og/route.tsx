@@ -9,6 +9,7 @@ import { loadLiveRoom } from '@/lib/storage/room-store';
 import type { PartySeatInput } from '@/lib/types';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 let cachedFontData: ArrayBuffer | null = null;
 let fontLoadAttempted = false;
@@ -59,7 +60,7 @@ export async function GET(request: NextRequest) {
   let badgeBg = '#FFF1F2';
   let badgeFg = '#9F1239';
   let titleText = hasKoFont
-    ? 'AI 6곳 첫 추천에 친구 4명 앉혀봤다'
+    ? 'AI 6곳 첫 등장 게임, 4명 앉혀봤다'
     : 'We Seated 4 Friends in 6 AI Picks';
   let subtitleText = hasKoFont
     ? '같은 AI 답변 안에서 아무도 안 빠지는 1카피 대안 찾기 · 실시간 탑승 티켓'
@@ -120,9 +121,10 @@ export async function GET(request: NextRequest) {
       badgeBg = !alloc.canEveryonePlay ? '#FFF1F2' : '#ECFDF5';
       badgeFg = !alloc.canEveryonePlay ? '#9F1239' : '#065F46';
       titleText = hasKoFont ? game.displayNameKo : game.displayNameEn;
+      const collected = game.steam.fetchedAt ? game.steam.fetchedAt.slice(0, 10) : '최근';
       subtitleText = hasKoFont
-        ? `${partySize}인 기준 · ${alloc.verdictBadgeKo} · Steam ${game.steam.isFree ? '무료' : formatKrw(game.steam.priceKrw)}`
-        : `${partySize}P · ${alloc.verdictBadgeKo}`;
+        ? `${partySize}인 기준 · ${alloc.verdictBadgeKo} · Steam ${game.steam.isFree ? '무료' : formatKrw(game.steam.priceKrw)} (${collected} 수집)`
+        : `${partySize}P · ${alloc.verdictBadgeKo} (${collected})`;
       highlightBig = !alloc.canEveryonePlay
         ? `${game.maxPlayers}P`
         : alloc.smartAdditionalCostKrw === 0
@@ -171,7 +173,7 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  return new ImageResponse(
+  const imageRes = new ImageResponse(
     (
       <div
         style={{
@@ -303,4 +305,14 @@ export async function GET(request: NextRequest) {
       fonts,
     }
   );
+
+  return new Response(imageRes.body, {
+    status: 200,
+    headers: {
+      'Content-Type': 'image/png',
+      'Cache-Control': roomCode
+        ? 'no-store, max-age=0'
+        : 'public, max-age=300, s-maxage=300, stale-while-revalidate=600',
+    },
+  });
 }

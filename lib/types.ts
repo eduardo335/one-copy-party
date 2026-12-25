@@ -282,6 +282,7 @@ export interface AiFirstMentionTicket {
   alternativePriceKrw: number | null;
   alternativeExcerpt: string | null;
   alternativeCandidates: Array<{ key: string; nameKo: string }>;
+  paidFallbackGameKey: string | null;
   paidFallbackGameNameKo: string | null;
   genrankQuestionUrl: string;
   firstGameGenrankUrl: string;
@@ -312,6 +313,7 @@ export interface LiveRoomSeat {
 
 export interface LivePartyRoom {
   code: string;
+  version?: number;
   editionRev: string;
   gameKey: string;
   partySize: number;

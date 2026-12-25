@@ -492,7 +492,7 @@ export function PartyLobbyClient({
     }
   }
 
-  const activeBadge = inviteModeBadge(activeGame.inviteMode);
+  const activeBadge = inviteModeBadge(allocation.effectiveModeUsed);
   const isPlayed = playedSet.has(activeGame.key);
   const guestPadsNeeded =
     allocation.effectiveModeUsed === 'REMOTE_PLAY_TOGETHER'
@@ -535,6 +535,9 @@ export function PartyLobbyClient({
           reassigned={reassigned}
           onToggleReassigned={handleToggleReassigned}
           selectedGameKey={selectedGameKey}
+          selectedGameName={activeGame.displayNameKo}
+          selectedPerPersonKrw={allocation.dutchPaySplit.basePerPersonKrw}
+          selectedCanPlay={allocation.canEveryonePlay}
           onSelectGame={setSelectedGameKey}
         />
       )}
@@ -542,7 +545,7 @@ export function PartyLobbyClient({
       <div className={compactMode ? 'space-y-3' : 'grid gap-4 lg:grid-cols-[1.08fr_0.92fr] lg:items-start'}>
         {/* Left / Primary: Focused 1/N Co-op Ticket */}
         <section className="min-w-0 space-y-2.5" aria-label="선택한 게임의 1/N 정산 티켓">
-          <article className="ticket-frame overflow-hidden">
+          <article id="active-ticket" className="ticket-frame scroll-mt-4 overflow-hidden">
             {/* Ticket Top: Compact 3-number core readout */}
             <div className="flex items-start gap-3 p-3.5 sm:p-4">
               <img
@@ -648,11 +651,15 @@ export function PartyLobbyClient({
                 <button
                   type="button"
                   onClick={handleCreateLiveRoom}
-                  disabled={creatingRoom}
-                  className="inline-flex items-center justify-center gap-1.5 rounded border-[1.5px] border-[var(--ok-line)] bg-[var(--ok-bg)] px-3 py-2.5 text-xs font-bold text-[var(--ok-fg)] hover:opacity-90 disabled:opacity-60"
+                  disabled={creatingRoom || !allocation.canEveryonePlay}
+                  className="inline-flex items-center justify-center gap-1.5 rounded border-[1.5px] border-[var(--ok-line)] bg-[var(--ok-bg)] px-3 py-2.5 text-xs font-bold text-[var(--ok-fg)] hover:opacity-90 disabled:cursor-not-allowed disabled:border-[var(--line-soft)] disabled:bg-[var(--bg-muted)] disabled:text-[var(--ink-muted)]"
                 >
                   <TicketIcon className="h-3.5 w-3.5" />
-                  {creatingRoom ? '티켓 발급 중…' : '실시간 탑승 티켓 발급 (친구 초대)'}
+                  {!allocation.canEveryonePlay
+                    ? '정원 초과 게임은 티켓 발급 불가'
+                    : creatingRoom
+                    ? '티켓 발급 중…'
+                    : '실시간 탑승 티켓 발급 (친구 초대)'}
                 </button>
                 <button
                   type="button"
@@ -665,7 +672,7 @@ export function PartyLobbyClient({
               </div>
               {roomError && (
                 <p role="alert" className="mt-1.5 text-[11px] font-medium text-[var(--stop-fg)]">
-                  {roomError}
+                  {roomError} (오른쪽 <strong>디스코드 소집장 복사</strong>로 바로 공유할 수 있습니다.)
                 </p>
               )}
             </div>

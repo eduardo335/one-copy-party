@@ -12,6 +12,9 @@ interface AiSeatingStageProps {
   reassigned: boolean;
   onToggleReassigned: (next: boolean) => void;
   selectedGameKey: string;
+  selectedGameName: string;
+  selectedPerPersonKrw: number;
+  selectedCanPlay: boolean;
   onSelectGame: (gameKey: string) => void;
 }
 
@@ -44,6 +47,9 @@ export function AiSeatingStage({
   reassigned,
   onToggleReassigned,
   selectedGameKey,
+  selectedGameName,
+  selectedPerPersonKrw,
+  selectedCanPlay,
   onSelectGame,
 }: AiSeatingStageProps) {
   const [openExcerptModelId, setOpenExcerptModelId] = useState<string | null>(null);
@@ -62,7 +68,7 @@ export function AiSeatingStage({
             <p className="font-mono-num text-[10px] font-bold uppercase tracking-wide text-[var(--ink-muted)] sm:text-[11px]">
               {stage.weekStart}주 · GenRank AI {stage.totalModels}곳 원문 기준
             </p>
-            <h1 className="font-display mt-0.5 text-[22px] leading-tight text-[var(--ink)] sm:text-[30px]">
+            <h1 className="font-display mt-0.5 break-keep text-[22px] leading-tight text-[var(--ink)] sm:text-[30px]">
               {allFirstMissed && partySize >= 3
                 ? `AI 여섯 곳이 처음 꺼낸 게임, ${partySize}명이 앉으니 전부 꽉 찼다`
                 : `이번 주 AI 여섯 곳이 처음 꺼낸 게임에 ${partySize}명을 앉혀봤다`}
@@ -111,8 +117,12 @@ export function AiSeatingStage({
           {stage.tickets.map((t) => {
             const isFlippedToAlt = reassigned && t.alternativeGameKey !== null;
             const isFlippedNoAlt = reassigned && t.alternativeGameKey === null;
-            const activeKey = isFlippedToAlt ? t.alternativeGameKey! : t.firstGameKey;
-            const isSelected = activeKey === selectedGameKey;
+            const activeKey = isFlippedToAlt
+              ? t.alternativeGameKey!
+              : isFlippedNoAlt
+              ? t.paidFallbackGameKey
+              : t.firstGameKey;
+            const isSelected = activeKey !== null && activeKey === selectedGameKey;
             const excerptOpen = openExcerptModelId === t.modelId;
 
             const seatedCount = isFlippedToAlt
@@ -165,14 +175,19 @@ export function AiSeatingStage({
 
                   <button
                     type="button"
-                    onClick={() => onSelectGame(activeKey)}
-                    className="mt-1 block w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ink)]"
+                    disabled={!activeKey}
+                    onClick={() => {
+                      if (activeKey) onSelectGame(activeKey);
+                    }}
+                    className="mt-1 block w-full text-left disabled:cursor-default focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ink)]"
                   >
-                    <p className="truncate text-xs font-bold text-[var(--ink)] sm:text-sm">
+                    <p className="break-keep text-xs font-bold leading-snug text-[var(--ink)] sm:text-sm">
                       {isFlippedToAlt
                         ? t.alternativeGameNameKo
                         : isFlippedNoAlt
-                        ? '같은 답변 1카피 대안 없음'
+                        ? t.paidFallbackGameNameKo
+                          ? `전원구매: ${t.paidFallbackGameNameKo}`
+                          : '같은 답변 대안 없음'
                         : t.firstGameNameKo}
                     </p>
                   </button>
@@ -183,14 +198,14 @@ export function AiSeatingStage({
                       filled={isFlippedNoAlt ? 0 : seatedCount}
                       overflow={overflow && !isFlippedNoAlt}
                     />
-                    <span className="font-mono-num text-[10px] font-semibold text-[var(--ink-muted)]">
+                    <span className="break-keep font-mono-num text-[10px] font-semibold text-[var(--ink-muted)]">
                       {isFlippedToAlt
                         ? t.alternativePriceKrw === 0
                           ? '₩0'
                           : formatKrw(t.alternativePriceKrw ?? 0)
                         : isFlippedNoAlt
                         ? t.paidFallbackGameNameKo
-                          ? `전원구매: ${t.paidFallbackGameNameKo}`
+                          ? '1카피 대안 없음'
                           : '대안 없음'
                         : `최대 ${t.firstGameMaxPlayers}인`}
                     </span>
@@ -276,11 +291,19 @@ export function AiSeatingStage({
               ? '첫 등장 게임으로 되돌리기'
               : '아무도 빼지 않고 다시 찾기 (같은 AI 답변 안에서)'}
           </button>
-          <span className="text-center font-mono-num text-[11px] font-semibold text-[var(--ink-muted)] sm:text-right">
-            {reassigned
-              ? `같은 답변 내 ${partySize}인 1카피 대안 ${stage.reassignedOneCopyCount}/${stage.totalModels}곳 발견`
-              : `첫 등장만으로 ${partySize}인 가능 ${stage.firstMentionFitCount}/${stage.totalModels}곳`}
-          </span>
+          {reassigned ? (
+            <a
+              href="#active-ticket"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border-[1.5px] border-[var(--ok-line)] bg-[var(--ok-bg)] px-3 py-2 text-center font-mono-num text-xs font-bold text-[var(--ok-fg)] hover:opacity-90"
+            >
+              {partySize}인 티켓 보기 · {selectedGameName}
+              {selectedCanPlay ? ` ${formatKrw(selectedPerPersonKrw)}/인` : ''} ↓
+            </a>
+          ) : (
+            <span className="text-center font-mono-num text-[11px] font-semibold text-[var(--ink-muted)] sm:text-right">
+              첫 등장만으로 {partySize}인 가능 {stage.firstMentionFitCount}/{stage.totalModels}곳
+            </span>
+          )}
         </div>
       </div>
     </section>

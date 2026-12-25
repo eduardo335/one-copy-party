@@ -47,7 +47,13 @@ export async function generateMetadata({ params }: RoomPageProps): Promise<Metad
       : '친구들이 각자 보유 여부와 컨트롤러를 체크하면 가격이 실시간으로 바뀝니다.',
     robots: { index: false, follow: false },
     openGraph: {
-      images: [{ url: `/api/og?room=${encodeURIComponent(room.code)}`, width: 1200, height: 630 }],
+      images: [
+        {
+          url: `/api/og?room=${encodeURIComponent(room.code)}&v=${encodeURIComponent(room.updatedAt)}`,
+          width: 1200,
+          height: 630,
+        },
+      ],
     },
   };
 }

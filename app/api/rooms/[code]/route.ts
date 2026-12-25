@@ -7,16 +7,26 @@ import { loadLiveRoom, updateLiveRoomSeat } from '@/lib/storage/room-store';
 
 export const dynamic = 'force-dynamic';
 
-const patchSeatSchema = z.object({
-  seatIndex: z.coerce.number().int().min(0).max(5),
-  nickname: z.string().trim().max(20).optional(),
-  joined: z.boolean().default(true),
-  ownsGame: z.boolean(),
-  padStatus: z.enum(['unknown', 'detected', 'manual_yes', 'manual_no']).default('unknown'),
-  detectedPadCount: z.coerce.number().int().min(0).max(4).default(0),
-});
+const patchSeatSchema = z
+  .object({
+    seatIndex: z.coerce.number().int().min(0).max(5),
+    nickname: z.string().trim().max(20).optional(),
+    joined: z.boolean().default(true),
+    ownsGame: z.boolean(),
+    padStatus: z.enum(['unknown', 'detected', 'manual_yes', 'manual_no']).default('unknown'),
+    detectedPadCount: z.coerce.number().int().min(0).max(4).default(0),
+  })
+  .refine(
+    (data) => !(data.padStatus === 'detected' && data.detectedPadCount < 1),
+    {
+      message: '패드 자동 감지 상태일 때는 감지된 패드 개수가 1 이상이어야 합니다.',
+      path: ['detectedPadCount'],
+    }
+  );
 
-function errorStatus(reason: 'INVALID_CODE' | 'NOT_FOUND' | 'EXPIRED' | 'STORAGE_UNAVAILABLE'): number {
+function errorStatus(
+  reason: 'INVALID_CODE' | 'NOT_FOUND' | 'EXPIRED' | 'CONFLICT' | 'STORAGE_UNAVAILABLE'
+): number {
   switch (reason) {
     case 'INVALID_CODE':
       return 400;
@@ -24,6 +34,8 @@ function errorStatus(reason: 'INVALID_CODE' | 'NOT_FOUND' | 'EXPIRED' | 'STORAGE
       return 404;
     case 'EXPIRED':
       return 410;
+    case 'CONFLICT':
+      return 409;
     default:
       return 503;
   }
