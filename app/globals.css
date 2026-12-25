@@ -1,0 +1,94 @@
+@import "tailwindcss";
+
+:root {
+  --font-display: 'Do Hyeon';
+  --font-body: 'Noto Sans KR';
+  --font-mono: 'JetBrains Mono';
+  --bg-table: #f4f1ea;
+  --surface-ticket: #ffffff;
+  --ink: #18181b;
+  --ink-muted: #52525b;
+  --line-soft: #d4d4d8;
+  --ok-fg: #065f46;
+  --ok-bg: #ecfdf5;
+  --ok-line: #059669;
+  --warn-fg: #92400e;
+  --warn-bg: #fffbeb;
+  --warn-line: #d97706;
+  --stop-fg: #9f1239;
+  --stop-bg: #fff1f2;
+  --stop-line: #e11d48;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  background-color: var(--bg-table);
+  color: var(--ink);
+  font-family: var(--font-body), -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+body {
+  overflow-x: clip;
+}
+
+.font-display {
+  font-family: var(--font-display), var(--font-body), sans-serif;
+}
+
+.font-mono-num {
+  font-family: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.ticket-frame {
+  background-color: var(--surface-ticket);
+  border: 1.5px solid var(--ink);
+  border-radius: 8px;
+}
+
+.ticket-divider {
+  border-top: 1.5px dashed #a1a1aa;
+}
+
+.badge-ok {
+  color: var(--ok-fg);
+  background-color: var(--ok-bg);
+  border: 1px solid var(--ok-line);
+}
+
+.badge-warn {
+  color: var(--warn-fg);
+  background-color: var(--warn-bg);
+  border: 1px solid var(--warn-line);
+}
+
+.badge-stop {
+  color: var(--stop-fg);
+  background-color: var(--stop-bg);
+  border: 1px solid var(--stop-line);
+}
+
+.badge-neutral {
+  color: #3f3f46;
+  background-color: #f4f4f5;
+  border: 1px solid #a1a1aa;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

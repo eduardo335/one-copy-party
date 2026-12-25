@@ -1,0 +1,10 @@
+node_modules/
+.next/
+.env*
+!.env.example
+tmp-probe/
+.local-blob/
+.vercel/
+coverage/
+next-env.d.ts
+*.tsbuildinfo
